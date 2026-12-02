@@ -638,3 +638,18 @@ node .\tools\render_figures.mjs
 | C-1 | 契约冻结 | 共同 | 0.5 h | ☐ |
 | C-2 | CP1 集成 | 共同 | 2 h | ☐ |
 | C-3 | CP2 终检 | 共同 | 1 h | ☐ |
+
+---
+
+## 当前实现状态（2026-11-29）
+
+任务 B 页面、图 2、图 3、KPI、状态联动、播放与框选已完成，并使用 UN WPP 2024 与世界银行官方原始数据。
+
+- 生产入口：`index.html`
+- B 侧独立联调页：`dev/dev-b.html`
+- 项目使用说明：`docs/project-guide.md`
+- 数据字段与口径：`docs/data-schema.md`
+- 数据校验：`node tools/verify_data.mjs`
+- 浏览器交互验收：`node tools/smoke.mjs`
+
+图 1 与图 4 当前保留为 A 侧待接入占位，不以模拟图表代替真实结果。数据构建可由 `scripts/fetch_data.mjs` 与 `scripts/build_data.mjs` 完整复现。

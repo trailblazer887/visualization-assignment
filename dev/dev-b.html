@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>任务 B · 独立自测页</title>
+  <link rel="stylesheet" href="../src/style.css">
+</head>
+<body>
+  <div class="page-frame">
+    <header class="hero">
+      <div class="hero-copy">
+        <div class="eyebrow">
+          <span class="eyebrow-index">B / DEV</span>
+          <span class="eyebrow-line" aria-hidden="true"></span>
+          <span>页面与折线独立自测</span>
+        </div>
+        <h1>人口潮汐</h1>
+        <p class="hero-deck">使用已核验的联合国 WPP 与世界银行数据，独立验证图 2、图 3、KPI 和跨国联动。</p>
+        <div class="hero-status">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="hero-status-text">正在读取数据…</span>
+        </div>
+      </div>
+      <div class="hero-art" aria-hidden="true">
+        <div class="tide-orbit tide-orbit-one"></div>
+        <div class="tide-orbit tide-orbit-two"></div>
+        <div class="tide-orbit tide-orbit-three"></div>
+        <div class="hero-year">
+          <span>当前观察</span>
+          <strong id="hero-year">2023</strong>
+          <em>年</em>
+        </div>
+      </div>
+    </header>
+
+    <main>
+      <section class="kpi-section" aria-labelledby="kpi-heading">
+        <div class="section-heading">
+          <div>
+            <span class="section-kicker">B-SIDE SELF TEST</span>
+            <h2 id="kpi-heading">中国人口切片</h2>
+          </div>
+          <p>WPP 年龄结构与世界银行人口率来自官方原始文件</p>
+        </div>
+        <div class="kpi-grid">
+          <article class="kpi-card kpi-card-feature">
+            <span class="kpi-label">总人口</span>
+            <strong class="kpi-value" id="kpi-pop">—</strong>
+            <span class="kpi-meta" id="kpi-pop-meta">世行口径</span>
+          </article>
+          <article class="kpi-card">
+            <span class="kpi-label">65 岁及以上</span>
+            <strong class="kpi-value" id="kpi-old">—</strong>
+            <span class="kpi-meta" id="kpi-old-meta">WPP 占比</span>
+          </article>
+          <article class="kpi-card">
+            <span class="kpi-label">0–14 岁</span>
+            <strong class="kpi-value" id="kpi-young">—</strong>
+            <span class="kpi-meta" id="kpi-young-meta">WPP 占比</span>
+          </article>
+          <article class="kpi-card">
+            <span class="kpi-label">出生率</span>
+            <strong class="kpi-value" id="kpi-birth">—</strong>
+            <span class="kpi-meta" id="kpi-birth-meta">世行口径</span>
+          </article>
+          <article class="kpi-card">
+            <span class="kpi-label">死亡率</span>
+            <strong class="kpi-value" id="kpi-death">—</strong>
+            <span class="kpi-meta" id="kpi-death-meta">世行口径</span>
+          </article>
+          <article class="kpi-card kpi-card-compare" id="compare-kpi-card" hidden>
+            <span class="kpi-label" id="compare-kpi-label">对比国</span>
+            <strong class="kpi-value" id="compare-kpi-value">—</strong>
+            <span class="kpi-meta" id="compare-kpi-meta">WPP 占比</span>
+          </article>
+        </div>
+      </section>
+
+      <section class="control-deck">
+        <div class="control-heading">
+          <div>
+            <span class="section-kicker">TIME CONTROL</span>
+            <h2>沿时间移动</h2>
+          </div>
+          <div class="year-readout" aria-live="polite">
+            <strong id="control-year">2023</strong>
+            <span>年</span>
+            <em id="control-era">估算数据</em>
+          </div>
+        </div>
+        <div class="control-main">
+          <button class="play-button" id="play-button" type="button" aria-label="播放人口年份动画" aria-pressed="false">
+            <span class="play-glyph" aria-hidden="true">▶</span>
+            <span id="play-label">播放</span>
+          </button>
+          <div class="range-wrap">
+            <label class="sr-only" for="year-range">选择年份</label>
+            <input id="year-range" class="year-range" type="range" min="1950" max="2100" step="1" value="2023">
+            <div class="range-labels" aria-hidden="true">
+              <span>1950</span><span class="projection-mark">2024 预测起点</span><span>2100</span>
+            </div>
+          </div>
+        </div>
+        <div class="quick-years">
+          <button type="button" data-year="1950">1950</button>
+          <button type="button" data-year="1980">1980</button>
+          <button type="button" data-year="2000">2000</button>
+          <button type="button" data-year="2023" class="is-current">2023</button>
+          <button type="button" data-year="2050">2050</button>
+        </div>
+      </section>
+
+      <section class="visual-grid">
+        <article class="panel panel-pyramid panel-placeholder">
+          <header class="panel-heading">
+            <div class="panel-title"><span class="panel-number">01</span><div><h2>图 1 占位</h2><p>接收年份与对比国</p></div></div>
+            <span class="panel-tag">A 侧</span>
+          </header>
+          <div id="chart-pyramid" class="chart-host placeholder-host">
+            <div class="placeholder-wave" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+            <strong>等待 A 的数据</strong>
+            <p>年份 <span data-placeholder-year>2023</span> · 对比 <span data-placeholder-country>中国</span></p>
+          </div>
+        </article>
+
+        <article class="panel panel-compare">
+          <header class="panel-heading">
+            <div class="panel-title"><span class="panel-number">02</span><div><h2>年龄结构，不止一国</h2><p>五国老龄与少子化轨迹</p></div></div>
+            <span class="panel-tag panel-tag-accent" id="compare-status">选择国家进行对比</span>
+          </header>
+          <div id="chart-compare" class="chart-host chart-host-compare"></div>
+          <p class="panel-note">点击国家图例或曲线选择对比对象。2024 年起为预测。</p>
+        </article>
+
+        <article class="panel panel-trend">
+          <header class="panel-heading">
+            <div class="panel-title"><span class="panel-number">03</span><div><h2>出生与死亡的交叉</h2><p>中国人口自然增长何时转向负值？</p></div></div>
+            <span class="panel-tag">世行 · ‰</span>
+          </header>
+          <div id="chart-trend" class="chart-host chart-host-trend"></div>
+          <p class="panel-note">拖动框选播放范围，点击空白处选择年份，切换总人口副轴查看 2025 年数据。</p>
+        </article>
+
+        <article class="panel panel-age panel-placeholder">
+          <header class="panel-heading">
+            <div class="panel-title"><span class="panel-number">04</span><div><h2>图 4 占位</h2><p>接收年份和播放状态</p></div></div>
+            <span class="panel-tag">A 侧</span>
+          </header>
+          <div id="chart-age-structure" class="chart-host placeholder-host placeholder-host-age">
+            <div class="placeholder-layers" aria-hidden="true"><span></span><span></span><span></span></div>
+            <strong>年龄结构面积图待接入</strong>
+            <p>当前状态见下方</p>
+          </div>
+        </article>
+      </section>
+
+      <section class="control-deck" aria-labelledby="state-heading">
+        <div class="control-heading">
+          <div><span class="section-kicker">EVENT BUS</span><h2 id="state-heading">状态总线</h2></div>
+          <span class="panel-tag">联调自检</span>
+        </div>
+        <pre id="state-probe" style="margin:0;white-space:pre-wrap;color:var(--ink-soft);font:11px/1.7 var(--mono)">—</pre>
+      </section>
+    </main>
+    <footer class="site-footer">
+      <div><strong>开发说明</strong><span>本页使用真实 WPP 与世行数据</span><span>图 1、图 4 仅作联动占位</span></div>
+      <div><strong>测试入口</strong><span>双击 dev/dev-b.html</span><span>数据来自 data/population.js</span></div>
+      <div class="footer-mark">B / DEV / 2026</div>
+    </footer>
+  </div>
+
+  <script src="../vendor/d3.v7.9.0.js"></script>
+  <script src="../data/population.js"></script>
+  <script src="../src/data.js"></script>
+  <script src="../src/chart-trend.js"></script>
+  <script src="../src/chart-compare.js"></script>
+  <script src="../src/state.js"></script>
+  <script src="../src/controls.js"></script>
+  <script src="../src/main.js"></script>
+  <script src="./dev-b.js"></script>
+</body>
+</html>
