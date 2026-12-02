@@ -26,7 +26,7 @@ function closeTo(actual, expected, tolerance = 1e-9) {
 }
 
 const manifest = JSON.parse(await readFile(path.join(rootDir, "data", "raw", "fetch-meta.json"), "utf8"));
-assert.equal(manifest.sources.length, 4);
+assert.equal(manifest.sources.length, 5);
 for (const source of manifest.sources) {
   const content = await readFile(path.join(rootDir, "data", "raw", source.file));
   const digest = createHash("sha256").update(content).digest("hex");
@@ -34,6 +34,23 @@ for (const source of manifest.sources) {
   assert.ok(source.bytes > 0 && /^[a-f0-9]{64}$/.test(source.sha256));
 }
 passes.push("原始文件来源与 SHA-256 清单完整");
+
+check("五国人口率预测延续至 2100 年", function () {
+  for (const { code } of raw.meta.countries) {
+    const rows = data.rateProjection(code);
+    assert.equal(rows.length, 76);
+    rows.forEach(({ year, birth, death, natural }, index) => {
+      assert.equal(year, 2025 + index);
+      assert.ok(Number.isFinite(birth) && birth >= 0);
+      assert.ok(Number.isFinite(death) && death >= 0);
+      closeTo(natural, birth - death);
+    });
+  }
+  const china = data.rateProjection("CHN");
+  assert.equal(china[0].birth, 6.15);
+  assert.equal(china[0].death, 8.274);
+  assert.equal(china.at(-1).death, 21.56);
+});
 
 check("元数据范围与预测起点正确", function () {
   const meta = data.meta();

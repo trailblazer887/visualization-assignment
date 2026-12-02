@@ -8,6 +8,7 @@
 | `data/raw/wb_pop.json` | 世界银行 `SP.POP.TOTL` | 人 | 五国 1960–2025 |
 | `data/raw/wb_birth.json` | 世界银行 `SP.DYN.CBRT.IN` | 每千人 | 五国 1960–2024 |
 | `data/raw/wb_death.json` | 世界银行 `SP.DYN.CDRT.IN` | 每千人 | 五国 1960–2024 |
+| `data/raw/wpp2024_demographic_medium.csv.gz` | UN WPP 2024 中方案，`CBR`、`CDR` | 每千人 | 五国 2025–2100 年预测，趋势图展示至 2050 年 |
 
 国家代码：`CHN`、`JPN`、`KOR`、`USA`、`IND`。
 
@@ -36,7 +37,8 @@
         natural: [],
         yearsPop: [1960, ..., 2025],
         pop: []
-      }
+      },
+      rateProjection: [{ year: 2025, birth, death, natural }, ...]
     }
   }
 }
@@ -54,6 +56,7 @@ Viz.data.share(year, minAge)
 Viz.data.compare(countryCode, minAge, maxAge = Infinity)
 Viz.data.ageStructure(countryCode = "CHN")
 Viz.data.rates(countryCode = "CHN")
+Viz.data.rateProjection(countryCode = "CHN")
 Viz.data.latest()
 Viz.data.isProjection(year)
 ```
@@ -64,6 +67,7 @@ Viz.data.isProjection(year)
 - `compare` 返回 1950–2050 年占比序列。
 - `ageStructure` 返回 1950–2100 年三个大年龄段人数。
 - `rates` 返回世行出生率、死亡率和由二者相减得到的自然增长率。
+- `rateProjection` 返回按年份排列的联合国中方案出生率、死亡率和自然增长率预测。
 - `latest` 返回世行 2025 年总人口及 2024 年出生率、死亡率。
 - `isProjection` 对中国 WPP 序列在 2024 年及以后返回 `true`。
 
@@ -74,4 +78,3 @@ Viz.data.isProjection(year)
 - 65 岁及以上：`65-69` 至 `100+`。
 - 自然增长率逐国逐年按 `birth - death` 计算。
 - 世行原始值为 `null` 时保留缺测，不用 0 或插值填充。
-- WPP 预测数据仅用于年龄结构、年龄占比和基于 WPP 的 KPI。

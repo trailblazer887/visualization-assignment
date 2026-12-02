@@ -52,7 +52,7 @@
 
   function updateKpis(state) {
     const data = window.Viz.data;
-    if (!data) return;
+    if (!data || !document.getElementById("kpi-pop")) return;
 
     const rates = data.rates("CHN");
     const rateValues = ratesValue(rates, state.year);
@@ -77,14 +77,11 @@
 
     const compareCard = document.getElementById("compare-kpi-card");
     if (compareCard && state.compareCountry) {
-      const metricLabel = state.compareMetric === "0-14" ? "0–14 岁" : "65 岁及以上";
-      const maxAge = state.compareMetric === "0-14" ? 14 : Infinity;
-      const minAge = state.compareMetric === "0-14" ? 0 : 65;
-      const series = data.compare(state.compareCountry, minAge, maxAge);
+      const series = data.compare(state.compareCountry, 65);
       const index = series.years.indexOf(state.year);
       const value = index >= 0 ? series.values[index] : null;
       compareCard.hidden = false;
-      setText("compare-kpi-label", (COUNTRY_NAMES[state.compareCountry] || state.compareCountry) + " · " + metricLabel);
+      setText("compare-kpi-label", (COUNTRY_NAMES[state.compareCountry] || state.compareCountry) + " · 65 岁及以上");
       setText("compare-kpi-value", formatShare(value));
       setText("compare-kpi-meta", projection ? "WPP 预测 · " + state.year : "WPP 估算 · " + state.year);
     } else if (compareCard) {
@@ -149,7 +146,8 @@
     try {
       chart.init(host, {
         data: window.Viz.data,
-        emit: window.Viz.state.emit
+        emit: window.Viz.state.emit,
+        yearRange: window.Viz.state.yearRange
       });
       chartInstances.push({ id: id, chart: chart });
       if (typeof chart.render === "function") chart.render(latestState);

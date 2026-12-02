@@ -7,458 +7,294 @@
   const METRICS = [
     { key: "birth", label: "出生率", color: "#2166ac" },
     { key: "death", label: "死亡率", color: "#c95543" },
-    { key: "natural", label: "自然增长率", color: "#157f76" }
+    { key: "natural", label: "自然增长率", color: "#141414" }
   ];
+  const PROJECTION_END_YEAR = 2050;
 
-  let hostEl = null;
-  let plotEl = null;
-  let tooltipEl = null;
-  let ctxRef = null;
-  let lastState = null;
+  let hostEl, plotEl, tooltip, ctxRef, lastState;
   let lastWidth = 0;
-  let showPopulation = false;
+  let lastHeight = 0;
+  let selectedMetric = null;
+  let renderedMetric = null;
   let applyingBrush = false;
   let suppressClickUntil = 0;
 
   function init(host, ctx) {
     hostEl = host;
     ctxRef = ctx;
-    host.innerHTML = [
-      '<div class="trend-shell">',
-      '  <div class="trend-toolbar">',
-      '    <button class="population-toggle" type="button" aria-pressed="false" aria-label="显示或隐藏中国总人口副轴">',
-      '      <i aria-hidden="true"></i><span>总人口副轴</span>',
-      "    </button>",
-      "  </div>",
-      '  <div class="trend-legend" id="trend-legend"></div>',
-      '  <div class="trend-plot"></div>',
-      "</div>"
-    ].join("");
-    plotEl = host.querySelector(".trend-plot");
-    tooltipEl = document.createElement("div");
-    tooltipEl.className = "chart-tooltip";
-    tooltipEl.hidden = true;
-    host.appendChild(tooltipEl);
-
-    host.querySelector(".population-toggle").addEventListener("click", function () {
-      showPopulation = !showPopulation;
-      this.setAttribute("aria-pressed", String(showPopulation));
-      if (lastState) render(lastState);
+    lastState = null;
+    selectedMetric = null;
+    suppressClickUntil = 0;
+    host.innerHTML = '<div class="trend-shell"><div class="trend-legend"></div><div class="trend-plot"></div></div>';
+    const legend = host.querySelector(".trend-legend");
+    legend.innerHTML = METRICS.map(metric =>
+      `<button type="button" data-trend-metric="${metric.key}"><i class="legend-stroke" style="background:${metric.color}" aria-hidden="true"></i><span>${metric.label}</span></button>`
+    ).join("");
+    legend.querySelectorAll("button").forEach(button => {
+      button.addEventListener("click", () => toggleMetric(button.dataset.trendMetric));
     });
+    plotEl = host.querySelector(".trend-plot");
+    tooltip = window.Viz.createChartTooltip(host);
   }
 
-  function buildSeries(rates, code, name) {
+  function toggleMetric(key, pointer) {
+    selectedMetric = selectedMetric === key ? null : key;
+    render(lastState, pointer);
+  }
+
+  function buildSeries(code, name) {
+    const rates = ctxRef.data.rates(code);
+    const historical = rates.yearsRates.map((year, index) => ({
+      year, birth: rates.birth[index], death: rates.death[index], natural: rates.natural[index]
+    }));
+    const lastYear = ctxRef.yearRange?.max ?? PROJECTION_END_YEAR;
+    const projected = ctxRef.data.rateProjection(code).filter(row => row.year <= lastYear);
     return {
-      code: code,
-      name: name,
-      birth: rates.yearsRates.map(function (year, index) {
-        return { year: year, value: rates.birth[index] };
-      }),
-      death: rates.yearsRates.map(function (year, index) {
-        return { year: year, value: rates.death[index] };
-      }),
-      natural: rates.yearsRates.map(function (year, index) {
-        return { year: year, value: rates.natural[index] };
-      })
+      code, name, historical, projected,
+      byYear: new Map([...historical, ...projected].map(row => [row.year, row]))
     };
   }
 
-  function render(state) {
+  function render(state, pointer) {
     if (!plotEl) return;
-    lastState = state;
+    if (!state.compareCountry) selectedMetric = null;
     const rect = plotEl.getBoundingClientRect();
+    if (lastState && state.year === lastState.year && state.compareCountry === lastState.compareCountry &&
+        state.brushRange === lastState.brushRange && renderedMetric === selectedMetric &&
+        rect.width === lastWidth && rect.height === lastHeight) return;
+
+    lastState = state;
+    lastWidth = rect.width;
+    lastHeight = rect.height;
+    renderedMetric = selectedMetric;
+
+    const china = buildSeries("CHN", "中国");
+    const compareCountry = ctxRef.data.meta().countries.find(country => country.code === state.compareCountry);
+    const allSeries = compareCountry ? [china, buildSeries(compareCountry.code, compareCountry.name)] : [china];
+    const visibleMetrics = selectedMetric ? METRICS.filter(metric => metric.key === selectedMetric) : METRICS;
+    hostEl.querySelectorAll("[data-trend-metric]").forEach(button => {
+      button.disabled = !compareCountry;
+      button.setAttribute("aria-pressed", String(button.dataset.trendMetric === selectedMetric));
+    });
+    const firstYear = china.historical[0].year;
+    const forecastFrom = china.projected[0]?.year;
+    const lastYear = china.projected.at(-1)?.year ?? china.historical.at(-1).year;
+
     const width = Math.max(260, rect.width || hostEl.clientWidth || 720);
     const height = Math.max(210, rect.height || 284);
-    lastWidth = width;
     const narrow = width < 620;
-    const margin = {
-      top: 14,
-      right: showPopulation ? (narrow ? 50 : 62) : 22,
-      bottom: narrow ? 30 : 34,
-      left: narrow ? 39 : 45
-    };
-    const innerWidth = Math.max(130, width - margin.left - margin.right);
-    const innerHeight = Math.max(110, height - margin.top - margin.bottom);
-    const endYear = showPopulation ? 2025 : 2024;
-
-    const chinaRates = ctxRef.data.rates("CHN");
-    const compareCode = state.compareCountry;
-    const compareRates = compareCode ? ctxRef.data.rates(compareCode) : null;
-    const chinaSeries = buildSeries(chinaRates, "CHN", "中国");
-    const compareSeries = compareRates
-      ? buildSeries(compareRates, compareCode, countryName(compareCode))
-      : null;
-    const allSeries = compareSeries ? [chinaSeries, compareSeries] : [chinaSeries];
-
-    const finiteValues = [];
-    allSeries.forEach(function (series) {
-      METRICS.forEach(function (metric) {
-        series[metric.key].forEach(function (point) {
-          if (Number.isFinite(point.value)) finiteValues.push(point.value);
-        });
-      });
-    });
-    const dataMin = d3.min(finiteValues) || 0;
-    const dataMax = d3.max(finiteValues) || 40;
-    const yMin = Math.min(0, Math.floor(dataMin / 10) * 10);
-    const yMax = Math.max(10, Math.ceil((dataMax + 1) / 10) * 10);
-    const x = d3.scaleLinear().domain([1960, endYear]).range([0, innerWidth]);
+    const margin = { top: 10, right: 25, bottom: 33, left: narrow ? 40 : 48 };
+    const innerWidth = width - margin.left - margin.right;
+    const innerHeight = height - margin.top - margin.bottom;
+    const values = allSeries.flatMap(series => Array.from(series.byYear.values(), row =>
+      METRICS.map(metric => row[metric.key])
+    )).flat().filter(Number.isFinite);
+    const yMin = Math.min(0, Math.floor((d3.min(values) ?? 0) / 10) * 10);
+    const yMax = Math.max(10, Math.ceil((d3.max(values) ?? 40) / 10) * 10);
+    const x = d3.scaleLinear().domain([firstYear, lastYear]).range([0, innerWidth]).clamp(true);
     const y = d3.scaleLinear().domain([yMin, yMax]).range([innerHeight, 0]);
-    const yPop = d3.scaleLinear()
-      .domain([0, d3.max(chinaRates.pop) || 1])
-      .range([innerHeight, 0])
-      .nice();
+    const percent = d3.format(".3~%");
+    const formatRate = value => percent(value / 1000);
 
+    tooltip.hide();
     d3.select(plotEl).selectAll("svg").remove();
-    const svg = d3.select(plotEl)
-      .append("svg")
+    const svg = d3.select(plotEl).append("svg")
       .attr("class", "chart-svg trend-svg")
-      .attr("viewBox", "0 0 " + width + " " + height)
+      .attr("viewBox", `0 0 ${width} ${height}`)
       .attr("role", "img")
       .attr("aria-labelledby", "trend-chart-title trend-chart-desc");
-    svg.append("title").attr("id", "trend-chart-title").text("中国出生率、死亡率与自然增长率趋势");
+    svg.append("title").attr("id", "trend-chart-title").text("出生率、死亡率与自然增长率");
     svg.append("desc").attr("id", "trend-chart-desc").text(
-      "1960 至 2024 年出生率和死亡率，以千分率表示。自然增长率为出生率减死亡率，可为负值。拖动可框选播放区间。"
+      "单位为百分比。历史数据来自世界银行。" +
+      (forecastFrom === undefined ? "" : `${forecastFrom}–${lastYear} 年采用联合国 WPP 2024 中方案。`) +
+      "拖动可框选播放区间。" +
+      (compareCountry ? "点击曲线或图例可单独比较该指标，再次点击可恢复。" : "")
     );
 
-    const root = svg.append("g").attr("transform", "translate(" + margin.left + "," + margin.top + ")");
-
-    const yTicks = y.ticks(narrow ? 4 : 5);
-    root.append("g")
-      .attr("class", "chart-grid")
-      .selectAll("line")
-      .data(yTicks)
-      .join("line")
-      .attr("x1", 0)
-      .attr("x2", innerWidth)
-      .attr("y1", y)
-      .attr("y2", y);
-
-    root.append("g")
-      .attr("class", "chart-axis")
-      .selectAll("text")
-      .data(yTicks)
-      .join("text")
-      .attr("class", "chart-tick")
-      .attr("x", -8)
-      .attr("y", function (value) { return y(value); })
-      .attr("dy", "0.32em")
-      .attr("text-anchor", "end")
-      .text(function (value) { return value + "‰"; });
-
-    root.append("line")
-      .attr("class", "chart-baseline")
-      .attr("x1", 0)
-      .attr("x2", innerWidth)
-      .attr("y1", y(0))
-      .attr("y2", y(0));
-
-    const xTicks = narrow ? [1960, 1980, 2000, endYear] : [1960, 1970, 1980, 1990, 2000, 2010, endYear];
-    root.append("g")
-      .attr("class", "chart-axis")
-      .selectAll("text")
-      .data(xTicks)
-      .join("text")
-      .attr("class", "chart-tick")
-      .attr("x", function (year) { return x(year); })
-      .attr("y", innerHeight + 20)
-      .attr("text-anchor", "middle")
-      .text(function (year) { return year; });
-
-    root.append("text")
-      .attr("class", "axis-label")
-      .attr("x", 0)
-      .attr("y", -3)
-      .text("千分率");
-
-    if (showPopulation) {
-      root.append("text")
-        .attr("class", "axis-label")
-        .attr("x", innerWidth + 8)
-        .attr("y", -3)
-        .text("中国总人口");
-      const popTicks = yPop.ticks(narrow ? 3 : 4);
-      root.append("g")
-        .attr("class", "chart-axis")
-        .selectAll("text")
-        .data(popTicks)
-        .join("text")
-        .attr("class", "chart-tick")
-        .attr("x", innerWidth + 8)
-        .attr("y", function (value) { return yPop(value); })
-        .attr("dy", "0.32em")
-        .text(function (value) { return (value / 100000000).toFixed(1) + "亿"; });
+    const root = svg.append("g").attr("transform", `translate(${margin.left},${margin.top})`);
+    if (forecastFrom !== undefined) {
+      root.append("rect").attr("class", "projection-band")
+        .attr("x", x(forecastFrom)).attr("width", innerWidth - x(forecastFrom)).attr("height", innerHeight);
+      root.append("line").attr("class", "projection-divider")
+        .attr("x1", x(forecastFrom)).attr("x2", x(forecastFrom)).attr("y2", innerHeight);
     }
 
-    const line = d3.line()
-      .defined(function (point) { return Number.isFinite(point.value); })
-      .x(function (point) { return x(point.year); })
-      .y(function (point) { return y(point.value); });
+    const yTicks = y.ticks(narrow ? 5 : 7);
+    root.append("g").attr("class", "chart-grid").selectAll("line")
+      .data(yTicks).join("line").attr("x2", innerWidth).attr("y1", y).attr("y2", y);
+    root.append("g").attr("class", "chart-axis").selectAll("text")
+      .data(yTicks).join("text").attr("class", "chart-tick")
+      .attr("x", -8).attr("y", y).attr("dy", "0.32em").attr("text-anchor", "end")
+      .text(formatRate);
+    root.append("line").attr("class", "chart-baseline")
+      .attr("x2", innerWidth).attr("y1", y(0)).attr("y2", y(0));
+
+    const tickYears = narrow
+      ? [firstYear, 2000, forecastFrom, lastYear]
+      : [firstYear, 1980, 2000, forecastFrom, lastYear];
+    root.append("g").attr("class", "chart-axis").selectAll("text")
+      .data(tickYears.filter(year => year >= firstYear && year <= lastYear))
+      .join("text").attr("class", "chart-tick")
+      .classed("trend-forecast-tick", year => year === forecastFrom)
+      .attr("x", x).attr("y", innerHeight + 19).attr("text-anchor", "middle")
+      .text(year => year);
 
     const rateGroup = root.append("g").attr("class", "rate-series");
-    allSeries.forEach(function (series) {
+    for (const series of allSeries) {
       const isChina = series.code === "CHN";
-      METRICS.forEach(function (metric) {
-        rateGroup.append("path")
-          .datum(series[metric.key])
-          .attr("class", "rate-line")
-          .attr("data-country", series.code)
-          .attr("data-metric", metric.key)
-          .attr("d", line)
-          .attr("fill", "none")
-          .attr("stroke", metric.color)
-          .attr("stroke-width", isChina ? 2.2 : 1.8)
-          .attr("stroke-dasharray", isChina ? null : "5 4")
-          .attr("stroke-opacity", isChina ? 0.96 : 0.8)
-          .attr("stroke-linecap", "round")
-          .attr("stroke-linejoin", "round");
-      });
-    });
-
-    let populationPath = null;
-    if (showPopulation) {
-      const popLine = d3.line()
-        .x(function (point) { return x(point.year); })
-        .y(function (point) { return yPop(point.value); });
-      const popData = chinaRates.yearsPop.map(function (year, index) {
-        return { year: year, value: chinaRates.pop[index] };
-      });
-      populationPath = root.append("path")
-        .datum(popData)
-        .attr("class", "population-line")
-        .attr("d", popLine)
-        .attr("fill", "none")
-        .attr("stroke", "rgba(23,40,44,.48)")
-        .attr("stroke-width", 1.3)
-        .attr("stroke-dasharray", "1 4")
-        .attr("stroke-linecap", "round");
+      const lastHistorical = series.historical.at(-1);
+      const projectionPoints = series.projected[0]?.year === lastHistorical.year + 1
+        ? [lastHistorical, ...series.projected]
+        : series.projected;
+      for (const metric of visibleMetrics) {
+        const line = d3.line()
+          .defined(point => Number.isFinite(point[metric.key]))
+          .x(point => x(point.year)).y(point => y(point[metric.key]));
+        const segments = [
+          { rows: series.historical, className: "rate-history-line", dash: isChina ? null : "2 3" },
+          { rows: projectionPoints, className: "rate-projection-line", dash: isChina ? "7 5" : "7 4 2 4" }
+        ];
+        for (const segment of segments) {
+          if (!segment.rows.length) continue;
+          rateGroup.append("path").datum(segment.rows)
+            .attr("class", "rate-line " + segment.className)
+            .attr("data-country", series.code).attr("data-metric", metric.key)
+            .attr("d", line).attr("fill", "none").attr("stroke", metric.color)
+            .attr("stroke-width", isChina ? 2.2 : 1.7).attr("stroke-dasharray", segment.dash)
+            .attr("stroke-opacity", isChina ? 0.96 : 0.7)
+            .attr("stroke-linecap", "round").attr("stroke-linejoin", "round");
+        }
+      }
     }
 
-    drawAnnotations(root, x, y, chinaRates, state, narrow);
-
+    if (state.year >= firstYear && state.year <= lastYear) {
+      root.append("line").attr("class", "chart-year-line")
+        .attr("x1", x(state.year)).attr("x2", x(state.year)).attr("y2", innerHeight);
+    }
     const hoverLayer = root.append("g").attr("class", "trend-hover").attr("pointer-events", "none");
     const hoverLine = hoverLayer.append("line")
-      .attr("stroke", "rgba(23,40,44,.25)")
-      .attr("stroke-width", 1)
-      .attr("visibility", "hidden");
-    const hoverDots = hoverLayer.append("g").attr("visibility", "hidden");
+      .attr("stroke", "rgba(23,40,44,.25)").attr("y2", innerHeight).attr("visibility", "hidden");
+    const hoverDots = hoverLayer.append("g");
 
+    let gestureStart;
     const brush = d3.brushX()
       .extent([[0, 0], [innerWidth, innerHeight]])
-      .on("brush end", function (event) {
-        if (event.type !== "end" || applyingBrush) return;
-        if (!event.selection) {
-          if (lastState && lastState.brushRange) ctxRef.emit("brush", null);
+      .on("start", function (event) {
+        if (!applyingBrush) gestureStart = d3.pointer(sourcePointer(event), root.node());
+      })
+      .on("end", function (event) {
+        if (applyingBrush) return;
+        const input = sourcePointer(event);
+        const point = d3.pointer(input, root.node());
+        const clicked = gestureStart && event.sourceEvent.type !== "touchcancel" &&
+          Math.hypot(point[0] - gestureStart[0], point[1] - gestureStart[1]) <= 4;
+        gestureStart = null;
+        const metric = clicked && metricAt(point);
+        if (metric) {
+          // 触屏切换会重绘画布，阻止浏览器补发的鼠标事件再次切换。
+          if (event.sourceEvent.type === "touchend") event.sourceEvent.preventDefault();
+          suppressClickUntil = Date.now() + 180;
+          toggleMetric(metric, input);
           return;
         }
-        const first = Math.round(x.invert(event.selection[0]));
-        const second = Math.round(x.invert(event.selection[1]));
-        const start = Math.max(1960, Math.min(2024, Math.min(first, second)));
-        const end = Math.max(1960, Math.min(2024, Math.max(first, second)));
-        if (end - start < 1) {
-          if (lastState && lastState.brushRange) ctxRef.emit("brush", null);
+        const years = event.selection?.map(pixel => Math.round(x.invert(pixel)));
+        if (!years || years[0] === years[1]) {
+          if (lastState.brushRange) ctxRef.emit("brush", null);
           return;
         }
         suppressClickUntil = Date.now() + 180;
-        ctxRef.emit("brush", [start, end]);
+        ctxRef.emit("brush", years);
       });
 
-    const brushGroup = root.append("g")
-      .attr("class", "brush trend-brush")
-      .call(brush);
-
-    if (state.brushRange && state.brushRange.length === 2) {
+    const brushGroup = root.append("g").attr("class", "brush trend-brush").call(brush);
+    if (state.brushRange) {
       applyingBrush = true;
-      brushGroup.call(brush.move, [x(state.brushRange[0]), x(state.brushRange[1])]);
+      brushGroup.call(brush.move, state.brushRange.map(x));
       applyingBrush = false;
     }
 
-    const overlay = brushGroup.select(".overlay");
-    overlay
-      .style("cursor", "crosshair")
+    brushGroup.select(".overlay").style("cursor", "crosshair");
+    brushGroup
       .on("pointermove", function (event) {
-        const pointer = d3.pointer(event, root.node());
-        const year = Math.max(1960, Math.min(2024, Math.round(x.invert(pointer[0]))));
-        updateHover(event, year, x, y, hoverLine, hoverDots, allSeries, chinaRates, innerHeight);
+        if (event.target.matches(".overlay, .selection")) {
+          const cursor = event.target.matches(".overlay") ? "crosshair" : "move";
+          event.target.style.cursor = metricAt(d3.pointer(event, root.node())) ? "pointer" : cursor;
+        }
+        showHover(event);
       })
       .on("pointerleave", function () {
         hoverLine.attr("visibility", "hidden");
-        hoverDots.attr("visibility", "hidden");
-        tooltipEl.hidden = true;
+        hoverDots.selectAll("circle").remove();
+        tooltip.hide();
       })
       .on("click", function (event) {
         if (Date.now() < suppressClickUntil) return;
-        const pointer = d3.pointer(event, root.node());
-        const year = Math.max(1960, Math.min(2024, Math.round(x.invert(pointer[0]))));
-        ctxRef.emit("year", year);
+        const point = d3.pointer(event, root.node());
+        const metric = metricAt(point);
+        if (metric) toggleMetric(metric, event);
+        else ctxRef.emit("year", Math.round(x.invert(point[0])));
       });
 
-    if (state.year >= 1960 && state.year <= endYear) {
-      root.append("line")
-        .attr("class", "chart-year-line")
-        .attr("x1", x(state.year))
-        .attr("x2", x(state.year))
-        .attr("y1", 0)
-        .attr("y2", innerHeight)
-        .attr("pointer-events", "none");
+    if (pointer) showHover(pointer);
+
+    function showHover(event) {
+      const year = Math.round(x.invert(d3.pointer(event, root.node())[0]));
+      hoverLine.attr("x1", x(year)).attr("x2", x(year)).attr("visibility", "visible");
+      const rows = allSeries.flatMap(series => visibleMetrics.map(metric => ({
+        label: series.name + " · " + metric.label,
+        color: metric.color,
+        rate: series.byYear.get(year)?.[metric.key]
+      })));
+      hoverDots.selectAll("circle").data(rows.filter(row => Number.isFinite(row.rate))).join("circle")
+        .attr("cx", x(year)).attr("cy", row => y(row.rate)).attr("r", 3)
+        .attr("fill", row => row.color).attr("stroke", "#fbfaf6").attr("stroke-width", 1.4);
+      const [left, top] = d3.pointer(event, hostEl);
+      const source = forecastFrom !== undefined && year >= forecastFrom ? "联合国预测" : "世界银行";
+      tooltip.show(year + " 年 · " + source, rows.map(row => ({
+        label: row.label, color: row.color, value: Number.isFinite(row.rate) ? formatRate(row.rate) : null
+      })), left, top);
     }
 
-    if (showPopulation && populationPath) {
-      populationPath.raise();
-    }
-
-    updateLegend(state, compareSeries);
-    hostEl.querySelector(".population-toggle").setAttribute("aria-pressed", String(showPopulation));
-  }
-
-  function updateHover(event, year, x, y, hoverLine, hoverDots, allSeries, chinaRates, innerHeight) {
-    hoverLine
-      .attr("x1", x(year))
-      .attr("x2", x(year))
-      .attr("y1", 0)
-      .attr("y2", innerHeight)
-      .attr("visibility", "visible");
-    hoverDots.selectAll("*").remove();
-    hoverDots.attr("visibility", "visible");
-
-    allSeries.forEach(function (series) {
-      METRICS.forEach(function (metric) {
-        const index = series[metric.key].findIndex(function (point) { return point.year === year; });
-        const value = index >= 0 ? series[metric.key][index].value : null;
-        if (!Number.isFinite(value)) return;
-        hoverDots.append("circle")
-          .attr("cx", x(year))
-          .attr("cy", y(value))
-          .attr("r", 3)
-          .attr("fill", metric.color)
-          .attr("stroke", "#fbfaf6")
-          .attr("stroke-width", 1.4);
-      });
-    });
-
-    const hostRect = hostEl.getBoundingClientRect();
-    const left = event.clientX - hostRect.left;
-    const top = event.clientY - hostRect.top;
-    const blocks = allSeries.map(function (series) {
-      const values = METRICS.map(function (metric) {
-        const index = series[metric.key].findIndex(function (point) { return point.year === year; });
-        return {
-          metric: metric,
-          value: index >= 0 ? series[metric.key][index].value : null
-        };
-      });
-      return '<div class="tip-divider"></div><strong>' + series.name + "</strong>" + values.map(function (item) {
-        return '<div class="tip-row"><span class="tip-key"><i class="series-dot" style="display:inline-block;background:' +
-          item.metric.color + ';margin-right:6px"></i>' + item.metric.label +
-          '</span><span class="tip-value' + (item.value === null ? " tip-missing" : "") + '">' +
-          (item.value === null ? "—" : item.value.toFixed(2) + "‰") +
-          "</span></div>";
-      }).join("");
-    }).join("");
-
-    const popIndex = chinaRates.yearsPop.indexOf(year);
-    const popBlock = popIndex >= 0
-      ? '<div class="tip-divider"></div><div class="tip-row"><span class="tip-key">中国总人口</span><span class="tip-value">' +
-        (chinaRates.pop[popIndex] / 100000000).toFixed(2) + " 亿</span></div>"
-      : "";
-
-    tooltipEl.innerHTML = "<strong>" + year + " 年 · 人口率</strong>" + blocks + popBlock;
-    tooltipEl.hidden = false;
-    const tooltipWidth = tooltipEl.offsetWidth || 210;
-    const preferLeft = left + tooltipWidth + 24 > hostRect.width;
-    tooltipEl.style.left = (preferLeft ? Math.max(8, left - tooltipWidth - 18) : left) + "px";
-    tooltipEl.style.top = Math.max(70, Math.min(hostRect.height - 50, top)) + "px";
-    tooltipEl.style.transform = preferLeft ? "translate(0, -50%)" : "translate(12px, -50%)";
-  }
-
-  function drawAnnotations(root, x, y, chinaRates, state, narrow) {
-    const pointValue = function (metric, year) {
-      const index = chinaRates.yearsRates.indexOf(year);
-      return index < 0 ? null : chinaRates[metric][index];
-    };
-    const notes = [
-      { year: 1963, metric: "birth", label: "1963 · 生育高峰", dx: 4, dy: -13, anchor: "start", priority: 2 },
-      { year: 1987, metric: "birth", label: "1987 · 峰值", dx: -3, dy: -13, anchor: "end", priority: 1 },
-      { year: 2016, metric: "birth", label: "2016 · 二孩政策", dx: -3, dy: 20, anchor: "end", priority: 1 },
-      { year: 2022, metric: "natural", label: "2022 · 自然增长转负", dx: -4, dy: 18, anchor: "end", priority: 3 },
-      { year: 2024, metric: "birth", label: "2024 · 龙年回升", dx: -4, dy: -24, anchor: "end", priority: 3 }
-    ];
-
-    const group = root.append("g").attr("class", "trend-annotations");
-    notes.forEach(function (note) {
-      if (narrow && note.priority === 1) return;
-      const value = pointValue(note.metric, note.year);
-      if (!Number.isFinite(value)) return;
-      const cx = x(note.year);
-      const cy = y(value);
-      group.append("circle")
-        .attr("cx", cx)
-        .attr("cy", cy)
-        .attr("r", 2.7)
-        .attr("fill", "#fbfaf6")
-        .attr("stroke", note.metric === "birth" ? "#2166ac" : note.metric === "death" ? "#c95543" : "#157f76")
-        .attr("stroke-width", 1.4);
-      group.append("text")
-        .attr("class", "annotation-label")
-        .attr("x", cx + note.dx)
-        .attr("y", cy + note.dy)
-        .attr("text-anchor", note.anchor)
-        .attr("paint-order", "stroke")
-        .attr("stroke", "rgba(251,250,246,.95)")
-        .attr("stroke-width", 3)
-        .attr("fill", note.metric === "natural" ? "#7d3e34" : "#435458")
-        .text(note.label);
-    });
-
-    const crossingBirth = pointValue("birth", 2022);
-    const crossingDeath = pointValue("death", 2022);
-    if (Number.isFinite(crossingBirth) && Number.isFinite(crossingDeath)) {
-      const crossingX = x(2022);
-      group.append("line")
-        .attr("class", "annotation-leader")
-        .attr("x1", crossingX + 3)
-        .attr("x2", crossingX + 26)
-        .attr("y1", (y(crossingBirth) + y(crossingDeath)) / 2)
-        .attr("y2", y(Math.min(crossingBirth, crossingDeath)) + 7);
-    }
-
-    if (state.brushRange) {
-      const start = state.brushRange[0];
-      const end = state.brushRange[1];
-      group.append("text")
-        .attr("class", "annotation-note")
-        .attr("x", x(start))
-        .attr("y", 7)
-        .text("播放区间 " + start + "—" + end);
+    function metricAt([pointerX, pointerY]) {
+      if (!compareCountry) return null;
+      const radius = 8;
+      const start = Math.floor(x.invert(pointerX - radius));
+      const end = Math.ceil(x.invert(pointerX + radius));
+      let closest = null;
+      let minDistance = radius;
+      for (const series of allSeries) {
+        for (let year = start; year < end; year++) {
+          const from = series.byYear.get(year);
+          const to = series.byYear.get(year + 1);
+          for (const { key } of visibleMetrics) {
+            if (!Number.isFinite(from?.[key]) || !Number.isFinite(to?.[key])) continue;
+            const distance = distanceToSegment(pointerX, pointerY, x(year), y(from[key]), x(year + 1), y(to[key]));
+            if (distance < minDistance) {
+              minDistance = distance;
+              closest = key;
+            }
+          }
+        }
+      }
+      return closest;
     }
   }
 
-  function updateLegend(state, compareSeries) {
-    const legend = hostEl.querySelector("#trend-legend");
-    if (!legend) return;
-    const metricItems = METRICS.map(function (metric) {
-      return '<span><i class="legend-stroke" style="background:' + metric.color + '"></i>' + metric.label + "</span>";
-    }).join("");
-    const styleItems = compareSeries
-      ? '<span><i class="legend-stroke" style="background:currentColor"></i>实线 · 中国</span>' +
-        '<span style="color:#435458"><i class="legend-stroke is-dashed" style="color:#435458"></i>虚线 · ' + compareSeries.name + "</span>"
-      : '<span><i class="legend-stroke" style="background:currentColor"></i>中国</span>';
-    legend.innerHTML = metricItems + styleItems;
+  function sourcePointer(event) {
+    return event.sourceEvent.changedTouches?.[0] ?? event.sourceEvent;
   }
 
-  function countryName(code) {
-    return { JPN: "日本", KOR: "韩国", USA: "美国", IND: "印度" }[code] || code;
+  function distanceToSegment(x, y, startX, startY, endX, endY) {
+    const dx = endX - startX;
+    const dy = endY - startY;
+    const position = ((x - startX) * dx + (y - startY) * dy) / (dx * dx + dy * dy);
+    const t = Math.max(0, Math.min(1, position));
+    return Math.hypot(x - startX - t * dx, y - startY - t * dy);
   }
 
   function resize() {
-    if (!plotEl || !lastState) return;
-    const nextWidth = plotEl.getBoundingClientRect().width;
-    if (nextWidth !== lastWidth) render(lastState);
+    if (lastState) render(lastState);
   }
 
-  window.Viz.charts.trend = {
-    init: init,
-    render: render,
-    resize: resize
-  };
+  window.Viz.charts.trend = { init, render, resize };
 })();

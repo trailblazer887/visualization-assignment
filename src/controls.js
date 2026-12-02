@@ -2,6 +2,7 @@
   "use strict";
 
   window.Viz = window.Viz || {};
+  const { min: firstYear, max: lastYear } = window.Viz.state.yearRange;
 
   let timer = null;
   let initialized = false;
@@ -16,31 +17,23 @@
     }
   }
 
-  function adjacentYear(year, direction, state) {
-    let min = 1950;
-    let max = 2100;
-    if (Array.isArray(state.brushRange) && state.brushRange.length === 2) {
-      min = Math.min(Math.ceil(state.brushRange[0]), Math.ceil(state.brushRange[1]));
-      max = Math.max(Math.floor(state.brushRange[0]), Math.floor(state.brushRange[1]));
-    }
-    if (year < min || year > max) {
-      return direction > 0 ? min : max;
-    }
-    if (year >= max) return direction > 0 ? min : max - 1;
-    if (year <= min) return direction < 0 ? max : min + 1;
-    return year + direction;
+  function playbackRange(state) {
+    return state.brushRange ?? state.playbackRange ?? [firstYear, lastYear];
   }
 
   function start() {
     pause();
     const current = window.Viz.state.get();
-    if (current.year >= 2100 || (Array.isArray(current.brushRange) && current.year > current.brushRange[1])) {
-      window.Viz.state.emit("year", Array.isArray(current.brushRange) ? Math.ceil(current.brushRange[0]) : 1950);
+    const [startYear, endYear] = playbackRange(current);
+    if (current.year < startYear || current.year >= endYear) {
+      window.Viz.state.emit("year", startYear);
     }
     window.Viz.state.emit("play", true);
     timer = window.setInterval(function () {
       const nextState = window.Viz.state.get();
-      window.Viz.state.emit("year", adjacentYear(nextState.year, 1, nextState));
+      const [start, end] = playbackRange(nextState);
+      const year = nextState.year < start || nextState.year >= end ? start : nextState.year + 1;
+      window.Viz.state.emit("year", year);
     }, 80);
   }
 
@@ -55,7 +48,7 @@
     if (range && Number(range.value) !== state.year) range.value = String(state.year);
     if (controlYear) controlYear.textContent = String(state.year);
     if (controlEra) {
-      const projection = state.year >= 2024;
+      const projection = window.Viz.data.isProjection(state.year);
       controlEra.textContent = projection ? "WPP 预测" : "历史估算";
       controlEra.classList.toggle("is-projection", projection);
     }
@@ -70,6 +63,55 @@
     });
   }
 
+  function initSettings() {
+    const dialog = document.getElementById("year-settings");
+    if (!dialog) return;
+    const form = document.getElementById("year-settings-form");
+    const yearInput = form.elements.namedItem("year");
+    const startInput = form.elements.namedItem("start");
+    const endInput = form.elements.namedItem("end");
+
+    for (const input of [yearInput, startInput, endInput]) {
+      input.min = String(firstYear);
+      input.max = String(lastYear);
+    }
+
+    function validateRange() {
+      const invalid = startInput.valueAsNumber > endInput.valueAsNumber;
+      endInput.setCustomValidity(invalid ? "终止年份不能早于起始年份。" : "");
+    }
+
+    document.getElementById("settings-button").addEventListener("click", function () {
+      pause();
+      const state = window.Viz.state.get();
+      const [startYear, endYear] = playbackRange(state);
+      yearInput.value = state.year;
+      startInput.value = startYear;
+      endInput.value = endYear;
+      validateRange();
+      dialog.showModal();
+    });
+
+    document.getElementById("settings-cancel").addEventListener("click", () => dialog.close());
+    form.addEventListener("input", validateRange);
+    form.addEventListener("submit", function (event) {
+      event.preventDefault();
+      validateRange();
+      if (!form.reportValidity()) return;
+
+      const newStart = startInput.valueAsNumber;
+      const newEnd = endInput.valueAsNumber;
+      const [currentStart, currentEnd] = playbackRange(window.Viz.state.get());
+      const patch = { year: yearInput.valueAsNumber };
+      if (newStart !== currentStart || newEnd !== currentEnd) {
+        patch.playbackRange = [newStart, newEnd];
+        patch.brushRange = null;
+      }
+      window.Viz.state.update(patch, "settings");
+      dialog.close();
+    });
+  }
+
   function init() {
     if (initialized) return;
     initialized = true;
@@ -78,6 +120,11 @@
     const playButton = document.getElementById("play-button");
 
     if (range) {
+      range.min = String(firstYear);
+      range.max = String(lastYear);
+      const projectionFrom = window.Viz.data.meta().projectionFrom;
+      const projectionPosition = (projectionFrom - firstYear) / (lastYear - firstYear) * 100;
+      range.closest(".range-wrap")?.style.setProperty("--projection-position", projectionPosition + "%");
       range.addEventListener("input", function () {
         pause();
         window.Viz.state.emit("year", Number(range.value));
@@ -102,6 +149,7 @@
       if (document.hidden) pause();
     });
 
+    initSettings();
     window.Viz.state.subscribe(syncControls);
   }
 

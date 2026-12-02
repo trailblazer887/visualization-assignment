@@ -3,13 +3,14 @@
 
   window.Viz = window.Viz || {};
 
+  const yearRange = Object.freeze({ min: 1950, max: 2050 });
   const subscribers = new Set();
   let state = {
     year: 2023,
     playing: false,
+    playbackRange: null,
     brushRange: null,
     compareCountry: null,
-    compareMetric: "65+",
     hoverAge: null
   };
 
@@ -17,7 +18,6 @@
     year: "year",
     brush: "brushRange",
     country: "compareCountry",
-    compareMetric: "compareMetric",
     hoverAge: "hoverAge",
     play: "playing"
   };
@@ -26,14 +26,17 @@
     return Object.assign({}, state);
   }
 
+  function clampYear(value) {
+    const year = Math.round(Number(value));
+    return Number.isNaN(year) ? state.year : Math.max(yearRange.min, Math.min(yearRange.max, year));
+  }
+
   function emit(type, payload) {
     if (!Object.prototype.hasOwnProperty.call(EVENT_FIELD, type)) {
       return;
     }
 
-    const nextValue = type === "year"
-      ? Math.max(1950, Math.min(2100, Math.round(Number(payload))))
-      : payload;
+    const nextValue = type === "year" ? clampYear(payload) : payload;
 
     if (state[EVENT_FIELD[type]] === nextValue) {
       return;
@@ -56,7 +59,7 @@
 
   function update(patch, eventType) {
     const previous = snapshot();
-    Object.assign(state, patch);
+    Object.assign(state, patch, { year: clampYear(patch?.year ?? previous.year) });
     const changed = Object.keys(state).some(function (key) {
       return state[key] !== previous[key];
     });
@@ -68,6 +71,7 @@
   }
 
   window.Viz.state = {
+    yearRange: yearRange,
     get: snapshot,
     emit: emit,
     on: subscribe,

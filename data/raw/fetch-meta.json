@@ -24,6 +24,12 @@
       "url": "https://api.worldbank.org/v2/country/CHN;JPN;KOR;USA;IND/indicator/SP.DYN.CDRT.IN?date=1960:2024&format=json&per_page=20000",
       "bytes": 69823,
       "sha256": "adc681828c3e6b3d121853e5bd3f8e88416cc64466810e193a2c80eacdcc275c"
+    },
+    {
+      "file": "wpp2024_demographic_medium.csv.gz",
+      "url": "https://population.un.org/wpp/assets/Excel%20Files/1_Indicator%20(Standard)/CSV_FILES/WPP2024_Demographic_Indicators_Medium.csv.gz",
+      "bytes": 16557272,
+      "sha256": "286ac36bb1415e2e1ade03acfef0a29f0e4c087e2f78e38c48f50c5df89082bc"
     }
   ]
 }

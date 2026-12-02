@@ -17,7 +17,8 @@ const SOURCES = [
   { file: "wpp2024_pop5_medium.csv.gz", url: WPP_URL, expectedBytes: 29948947 },
   { file: "wb_pop.json", url: `${WB_BASE}/SP.POP.TOTL?date=1960:2025&format=json&per_page=20000` },
   { file: "wb_birth.json", url: `${WB_BASE}/SP.DYN.CBRT.IN?date=1960:2024&format=json&per_page=20000` },
-  { file: "wb_death.json", url: `${WB_BASE}/SP.DYN.CDRT.IN?date=1960:2024&format=json&per_page=20000` }
+  { file: "wb_death.json", url: `${WB_BASE}/SP.DYN.CDRT.IN?date=1960:2024&format=json&per_page=20000` },
+  { file: "wpp2024_demographic_medium.csv.gz", url: WPP_URL.replace("PopulationByAge5GroupSex", "Demographic_Indicators"), expectedBytes: 16557272 }
 ];
 
 async function existingAndValid(source) {

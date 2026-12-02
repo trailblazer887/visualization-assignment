@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>中国人口年龄结构 · A 自测</title>
+  <link rel="stylesheet" href="../src/chart-tooltip.css">
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+      color: #243b39;
+      background: #f4f5ee;
+      --ink: #243b39;
+      --line: #d7e0d6;
+      --accent: #147461;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { width: min(1140px, calc(100% - 36px)); margin: 0 auto; }
+    header { padding: 35px 0 25px; border-bottom: 2px solid var(--ink); }
+    header h1 {
+      font-family: "Songti SC", SimSun, serif;
+      font-size: clamp(30px, 5vw, 48px);
+      line-height: 1.2;
+      margin: 0;
+    }
+    button, input, select { font: inherit; }
+    button, select, input[type="number"] {
+      background: #fff; color: var(--ink); border: 1px solid #abbdb2; border-radius: 5px;
+      min-height: 34px; padding: 5px 9px;
+    }
+    button { cursor: pointer; }
+    :focus-visible { outline: 2px solid #0a705e; outline-offset: 3px; }
+    .toolbar {
+      display: grid; grid-template-columns: minmax(210px, 1fr) auto;
+      gap: 12px 20px; margin: 18px 0 22px; padding: 16px;
+      background: #eaf0e6; border: 1px solid var(--line); border-radius: 9px;
+    }
+    .controls { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; font-size: 13px; }
+    .controls output { min-width: 53px; font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
+    #year { flex: 1; min-width: 96px; margin: 0; accent-color: var(--accent); }
+    #play { color: #fff; background: #176d5d; border-color: #176d5d; min-width: 68px; }
+    #brush-start, #brush-end { width: 68px; }
+    .panel { background: #fff; border: 1px solid var(--line); border-radius: 9px; margin-bottom: 18px; }
+    .panel-header { padding: 17px 16px 0; }
+    h2 { font-size: 17px; margin: 0 0 5px; }
+    #chart-pyramid { position: relative; height: 560px; }
+    #chart-age-structure { position: relative; height: 360px; }
+    @media (max-width: 760px) {
+      .toolbar { grid-template-columns: 1fr; }
+      header { padding-top: 24px; }
+    }
+    @media (max-width: 410px) {
+      main { width: calc(100% - 20px); }
+      .toolbar { padding: 11px; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>中国人口年龄结构</h1>
+    </header>
+
+    <section class="toolbar" aria-label="自测控件">
+      <div class="controls">
+        <button id="play" type="button" aria-pressed="false">播放</button>
+        <output id="year-label" for="year">2023 年</output>
+        <input id="year" type="range" aria-label="年份" min="1950" max="2100" value="2023" step="1">
+      </div>
+      <div class="controls" id="quick-years" aria-label="快捷年份">
+        <button type="button" data-year="1950">1950</button>
+        <button type="button" data-year="1980">1980</button>
+        <button type="button" data-year="2000">2000</button>
+        <button type="button" data-year="2023">2023</button>
+        <button type="button" data-year="2050">2050</button>
+      </div>
+      <form id="brush-form" class="controls">
+        <span>模拟框选</span>
+        <input id="brush-start" type="number" aria-label="框选起始年份" min="1960" max="2024" value="1960" required>
+        <span aria-hidden="true">–</span>
+        <input id="brush-end" type="number" aria-label="框选结束年份" min="1960" max="2024" value="1980" required>
+        <button id="brush-apply" type="submit">应用</button>
+        <button id="brush-clear" type="button">清除</button>
+        <span id="brush-label" aria-live="polite">全时段</span>
+      </form>
+      <div class="controls">
+        <label for="country">对比国家</label>
+        <select id="country">
+          <option value="">仅中国</option>
+          <option value="JPN">日本</option>
+          <option value="KOR">韩国</option>
+          <option value="USA">美国</option>
+          <option value="IND">印度</option>
+        </select>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="pyramid-title">
+      <div class="panel-header">
+        <h2 id="pyramid-title">人口金字塔与年龄组人口占比</h2>
+      </div>
+      <div id="chart-pyramid"></div>
+    </section>
+    <section class="panel" aria-labelledby="age-title">
+      <div class="panel-header">
+        <h2 id="age-title">中国三个年龄段的人口占比</h2>
+      </div>
+      <div id="chart-age-structure"></div>
+    </section>
+  </main>
+  <script src="../vendor/d3.v7.9.0.js"></script>
+  <script>
+    const useMock = new URLSearchParams(location.search).get('data') === 'mock';
+    document.write(useMock
+      ? '<script src="../data/mock.js"><\/script>'
+      : '<script src="../data/population.js"><\/script>');
+  </script>
+  <script src="../src/data.js"></script>
+  <script src="../src/chart-tooltip.js"></script>
+  <script src="../src/chart-pyramid.js"></script>
+  <script src="../src/chart-age-structure.js"></script>
+  <script>
+    (() => {
+      const byId = id => document.getElementById(id);
+      const slider = byId('year');
+      const play = byId('play');
+      const start = byId('brush-start');
+      const end = byId('brush-end');
+      const brushLabel = byId('brush-label');
+      const [minYear, maxYear] = Viz.data.meta().years;
+      let state = { year: 2023, playing: false, brushRange: null, compareCountry: null, hoverAge: null };
+      let frame = null;
+      let lastStep = null;
+
+      const charts = [
+        [Viz.charts.pyramid, byId('chart-pyramid')],
+        [Viz.charts.ageStructure, byId('chart-age-structure')]
+      ];
+      const fields = { year: 'year', play: 'playing', brush: 'brushRange', country: 'compareCountry', hoverAge: 'hoverAge' };
+      const ctx = {
+        data: Viz.data,
+        emit(event, payload) {
+          const key = fields[event];
+          if (!key || state[key] === payload) return;
+          state = { ...state, [key]: payload };
+          if ((event === 'play' || event === 'brush') && state.playing && state.brushRange) {
+            const [first, last] = state.brushRange;
+            if (state.year < first || state.year > last) state = { ...state, year: first };
+          }
+          if (event === 'play') {
+            if (state.playing) frame = requestAnimationFrame(advance);
+            else {
+              cancelAnimationFrame(frame);
+              frame = null;
+              lastStep = null;
+            }
+          }
+          render();
+        }
+      };
+      for (const [chart, host] of charts) chart.init(host, ctx);
+
+      function render() {
+        slider.value = state.year;
+        const label = `${state.year} 年`;
+        byId('year-label').textContent = label;
+        slider.setAttribute('aria-valuetext', label + (Viz.data.isProjection(state.year) ? '，预测' : ''));
+        play.textContent = state.playing ? '暂停' : '播放';
+        play.setAttribute('aria-pressed', state.playing);
+        brushLabel.textContent = state.brushRange ? state.brushRange.join('–') : '全时段';
+        byId('brush-clear').disabled = state.brushRange === null;
+        for (const [chart] of charts) chart.render(state);
+      }
+
+      function advance(now) {
+        if (!state.playing) return;
+        if (lastStep === null) lastStep = now;
+        if (now - lastStep >= 80) {
+          const [first, last] = state.brushRange || [minYear, maxYear];
+          const next = state.year >= last || state.year < first ? first : state.year + 1;
+          lastStep = now - ((now - lastStep) % 80);
+          ctx.emit('year', next);
+        }
+        frame = requestAnimationFrame(advance);
+      }
+
+      function selectYear(year) {
+        ctx.emit('play', false);
+        ctx.emit('year', year);
+      }
+      slider.addEventListener('pointerdown', () => ctx.emit('play', false));
+      slider.addEventListener('input', () => selectYear(slider.valueAsNumber));
+      play.addEventListener('click', () => ctx.emit('play', !state.playing));
+      byId('quick-years').addEventListener('click', event => {
+        const year = event.target.dataset.year;
+        if (year) selectYear(Number(year));
+      });
+      byId('country').addEventListener('change', event => ctx.emit('country', event.target.value || null));
+      byId('brush-form').addEventListener('submit', event => {
+        event.preventDefault();
+        const range = [start.valueAsNumber, end.valueAsNumber].sort((a, b) => a - b);
+        [start.value, end.value] = range;
+        ctx.emit('brush', range);
+      });
+      byId('brush-clear').addEventListener('click', () => ctx.emit('brush', null));
+      window.addEventListener('resize', () => {
+        for (const [chart] of charts) chart.resize();
+      });
+      render();
+    })();
+  </script>
+</body>
+</html>

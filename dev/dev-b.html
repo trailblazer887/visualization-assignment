@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>任务 B · 独立自测页</title>
   <link rel="stylesheet" href="../src/style.css">
+  <link rel="stylesheet" href="../src/chart-tooltip.css">
 </head>
 <body>
   <div class="page-frame">
@@ -96,9 +97,9 @@
           </button>
           <div class="range-wrap">
             <label class="sr-only" for="year-range">选择年份</label>
-            <input id="year-range" class="year-range" type="range" min="1950" max="2100" step="1" value="2023">
+            <input id="year-range" class="year-range" type="range" min="1950" max="2050" step="1" value="2023">
             <div class="range-labels" aria-hidden="true">
-              <span>1950</span><span class="projection-mark">2024 预测起点</span><span>2100</span>
+              <span>1950</span><span class="projection-mark">2024 预测起点</span><span>2050</span>
             </div>
           </div>
         </div>
@@ -130,7 +131,6 @@
             <span class="panel-tag panel-tag-accent" id="compare-status">选择国家进行对比</span>
           </header>
           <div id="chart-compare" class="chart-host chart-host-compare"></div>
-          <p class="panel-note">点击国家图例或曲线选择对比对象。2024 年起为预测。</p>
         </article>
 
         <article class="panel panel-trend">
@@ -139,7 +139,6 @@
             <span class="panel-tag">世行 · ‰</span>
           </header>
           <div id="chart-trend" class="chart-host chart-host-trend"></div>
-          <p class="panel-note">拖动框选播放范围，点击空白处选择年份，切换总人口副轴查看 2025 年数据。</p>
         </article>
 
         <article class="panel panel-age panel-placeholder">
@@ -173,6 +172,7 @@
   <script src="../vendor/d3.v7.9.0.js"></script>
   <script src="../data/population.js"></script>
   <script src="../src/data.js"></script>
+  <script src="../src/chart-tooltip.js"></script>
   <script src="../src/chart-trend.js"></script>
   <script src="../src/chart-compare.js"></script>
   <script src="../src/state.js"></script>

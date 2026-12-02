@@ -7,8 +7,23 @@
     throw new Error("POP_DATA 未加载，请先加载 data/population.js");
   }
 
-  const raw = window.POP_DATA;
+  const dataset = window.POP_DATA;
+  const raw = dataset.meta.countries ? dataset : adaptTaskAMock(dataset);
   const countries = raw.countries;
+
+  function adaptTaskAMock(dataset) {
+    const [firstYear, lastYear] = dataset.meta.years;
+    const years = Array.from({ length: lastYear - firstYear + 1 }, (_, index) => firstYear + index);
+    const yearsRates = Array.from({ length: 65 }, (_, index) => 1960 + index);
+    const yearsPop = [...yearsRates, 2025];
+    const names = { CHN: "中国", JPN: "日本", KOR: "韩国", USA: "美国", IND: "印度" };
+    const countries = Object.fromEntries(Object.entries(dataset.countries).map(([code, series]) => {
+      const { male, female, birth, death, natural, pop } = series;
+      return [code, { years, male, female, rates: { yearsRates, yearsPop, birth, death, natural, pop } }];
+    }));
+    const meta = { ...dataset.meta, countries: Object.keys(countries).map(code => ({ code, name: names[code] })) };
+    return { meta, countries };
+  }
 
   function countryData(countryCode) {
     return countries[countryCode] || countries.CHN;
@@ -113,6 +128,10 @@
     },
 
     rates: rates,
+
+    rateProjection: function (countryCode) {
+      return countryData(countryCode).rateProjection || [];
+    },
 
     latest: function () {
       const china = rates("CHN");

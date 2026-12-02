@@ -1,0 +1,49 @@
+.chart-tooltip {
+  position: absolute;
+  z-index: 20;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(300px, calc(100% - 12px));
+  padding: 10px 12px;
+  color: #fff;
+  background: #182b2e;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(23, 40, 44, 0.22);
+  font-size: 12px;
+  line-height: 1.55;
+  pointer-events: none;
+}
+
+.chart-tooltip strong {
+  display: block;
+  margin-bottom: 5px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.tip-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 2px 0;
+}
+
+.tip-key {
+  color: #d6e1df;
+}
+
+.tip-marker {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.55);
+}
+
+.tip-value {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}

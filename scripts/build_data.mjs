@@ -11,6 +11,7 @@ const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(scriptDir, "..");
 const rawDir = path.join(rootDir, "data", "raw");
 const outputPath = path.join(rootDir, "data", "population.js");
+const forecastFile = "wpp2024_demographic_medium.csv.gz";
 const countries = {
   156: "CHN",
   392: "JPN",
@@ -148,6 +149,43 @@ function attachRates(population, populationWB, birthWB, deathWB) {
   }
 }
 
+async function attachRateProjections(population) {
+  const startYear = population.CHN.rates.yearsRates.at(-1) + 1;
+  const endYear = population.CHN.years.at(-1);
+  const forecasts = new Map();
+  const input = createReadStream(path.join(rawDir, forecastFile));
+  const lines = readline.createInterface({ input: input.pipe(zlib.createGunzip()), crlfDelay: Infinity });
+  let columns;
+  for await (const line of lines) {
+    if (!columns) {
+      const headers = parseCsvLine(line.replace(/^\uFEFF/, ""));
+      columns = ["LocID", "Time", "Variant", "CBR", "CDR"].map(name => headers.indexOf(name));
+      if (columns.includes(-1)) throw new Error("WPP 人口率预测文件缺少必要字段");
+      continue;
+    }
+    const fields = parseCsvLine(line);
+    const [location, time, variant, birthRate, deathRate] = columns.map(index => fields[index]);
+    const code = countries[Number(location)];
+    const year = Number(time);
+    if (!code || year < startYear || year > endYear || variant !== "Medium") continue;
+
+    const birth = Number.parseFloat(birthRate);
+    const death = Number.parseFloat(deathRate);
+    if (Number.isFinite(birth) && Number.isFinite(death)) {
+      forecasts.set(`${code}:${year}`, { year, birth, death, natural: round(birth - death, 3) });
+    }
+  }
+
+  for (const [code, country] of Object.entries(population)) {
+    country.rateProjection = Array.from({ length: endYear - startYear + 1 }, (_, index) => {
+      const year = startYear + index;
+      const projected = forecasts.get(`${code}:${year}`);
+      if (!projected) throw new Error(`缺少 ${code} ${year} 年 WPP 人口率预测`);
+      return projected;
+    });
+  }
+}
+
 function validate(population) {
   for (const [code, country] of Object.entries(population)) {
     if (country.years.length !== 151) throw new Error(`${code} 年份数不是 151`);
@@ -208,9 +246,10 @@ async function main() {
     readWorldBank("wb_death.json", 1960, 2024)
   ]);
   attachRates(population, popWB, birthWB, deathWB);
+  await attachRateProjections(population);
   validate(population);
   const sourceFiles = await Promise.all(
-    ["wpp2024_pop5_medium.csv.gz", "wb_pop.json", "wb_birth.json", "wb_death.json"].map(async (file) => ({
+    ["wpp2024_pop5_medium.csv.gz", "wb_pop.json", "wb_birth.json", "wb_death.json", forecastFile].map(async (file) => ({
       file,
       sha256: await hashFile(path.join(rawDir, file))
     }))
@@ -231,6 +270,13 @@ async function main() {
           indicators: ["SP.POP.TOTL", "SP.DYN.CBRT.IN", "SP.DYN.CDRT.IN"],
           coverage: "总人口 1960–2025；出生率、死亡率 1960–2024",
           lastUpdated: popWB.meta.lastupdated
+        },
+        {
+          name: "UN World Population Prospects 2024",
+          file: "WPP2024_Demographic_Indicators_Medium.csv.gz",
+          url: fetchMeta.sources.find((source) => source.file === forecastFile).url,
+          coverage: "出生率、死亡率预测 2025–2100",
+          version: "2024 Medium"
         }
       ],
       sourceFiles,
