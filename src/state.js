@@ -11,6 +11,8 @@
     playbackRange: null,
     brushRange: null,
     compareCountry: null,
+    cohort: null,
+    showGrowth: false,
     hoverAge: null
   };
 
@@ -42,6 +44,7 @@
       return;
     }
 
+    if (type === "country" && nextValue) state.cohort = null;
     state[EVENT_FIELD[type]] = nextValue;
     const current = snapshot();
     subscribers.forEach(function (listener) {

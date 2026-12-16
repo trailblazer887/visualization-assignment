@@ -52,6 +52,11 @@
         <article class="panel panel-pyramid" data-chart-panel="pyramid">
           <div class="chart-heading">
             <h2 id="pyramid-heading" class="chart-title">中国人口金字塔</h2>
+            <div class="cohort-controls" id="cohort-controls" hidden>
+              <span id="cohort-summary"></span>
+              <button type="button" id="play-cohort">播放轨迹</button>
+              <button type="button" id="clear-cohort" aria-label="结束出生群体追踪" title="结束追踪">×</button>
+            </div>
           </div>
           <div id="chart-pyramid" class="chart-host chart-host-pyramid" role="region" aria-labelledby="pyramid-heading"></div>
         </article>
@@ -68,13 +73,21 @@
           <article class="panel panel-age" data-chart-panel="age-structure">
             <div class="chart-heading">
               <h2 id="age-structure-heading" class="chart-title">中国人口年龄结构</h2>
+              <button type="button" id="toggle-growth" aria-controls="chart-age-structure chart-growth" aria-pressed="false">增量分解</button>
             </div>
             <div id="chart-age-structure" class="chart-host chart-host-age" role="region" aria-labelledby="age-structure-heading"></div>
+            <div id="chart-growth" class="chart-host" role="region" aria-labelledby="age-structure-heading" hidden></div>
           </article>
 
           <article class="panel panel-trend">
             <div class="chart-heading">
               <h2 id="trend-heading" class="chart-title">出生、死亡与自然增长趋势</h2>
+              <div class="peak-choices" role="group" aria-label="追踪中国出生高峰附近的五岁年龄组">
+                <span>出生高峰</span>
+                <button type="button" data-peak="1963" aria-pressed="false">1963</button>
+                <button type="button" data-peak="1987" aria-pressed="false">1987</button>
+                <button type="button" data-peak="2016" aria-pressed="false">2016</button>
+              </div>
               <button type="button" id="clear-brush" aria-label="清除框选区间" hidden></button>
             </div>
             <div id="chart-trend" class="chart-host chart-host-trend" role="region" aria-labelledby="trend-heading"></div>
@@ -149,6 +162,7 @@
   <script src="src/chart-tooltip.js"></script>
   <script src="src/chart-pyramid.js"></script>
   <script src="src/chart-age-structure.js"></script>
+  <script src="src/chart-growth.js"></script>
   <script src="src/chart-trend.js"></script>
   <script src="src/chart-compare.js"></script>
   <script src="src/state.js"></script>

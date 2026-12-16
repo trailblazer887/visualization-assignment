@@ -146,7 +146,10 @@
     try {
       chart.init(host, {
         data: window.Viz.data,
-        emit: window.Viz.state.emit,
+        emit(type, value) {
+          if (type === "year" || (type === "country" && value)) window.Viz.controls.pause();
+          window.Viz.state.emit(type, value);
+        },
         yearRange: window.Viz.state.yearRange
       });
       chartInstances.push({ id: id, chart: chart });
@@ -199,6 +202,7 @@
     initChart("compare", "chart-compare");
     initChart("trend", "chart-trend");
     initChart("ageStructure", "chart-age-structure");
+    initChart("growth", "chart-growth");
     window.Viz.state.subscribe(scheduleRender);
     attachResizeBehaviour();
     renderAll(latestState);

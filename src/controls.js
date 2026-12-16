@@ -6,8 +6,15 @@
 
   let timer = null;
   let initialized = false;
+  let tracing = false;
+  let resumeTrace = null;
 
   function pause() {
+    if (tracing) {
+      const { year, cohort } = window.Viz.state.get();
+      resumeTrace = cohort && year + 5 <= Math.min(cohort.enterEnd, lastYear) ? { year, cohort } : null;
+      tracing = false;
+    }
     if (timer !== null) {
       window.clearInterval(timer);
       timer = null;
@@ -37,7 +44,70 @@
     }, 80);
   }
 
+  function trackBirth(start) {
+    pause();
+    const current = window.Viz.state.get();
+    const cohort = start && current.cohort?.start !== start ? window.Viz.data.birthCohort(start) : null;
+    window.Viz.state.update({
+      cohort, compareCountry: null, hoverAge: null,
+      year: cohort ? Math.max(current.year, cohort.baseYear) : current.year
+    }, "cohort");
+  }
+
+  function playCohort() {
+    const { cohort } = window.Viz.state.get();
+    if (!cohort || tracing) return pause();
+    pause();
+    tracing = true;
+    const end = Math.min(lastYear, cohort.enterEnd);
+    const first = resumeTrace?.year ?? cohort.baseYear;
+    resumeTrace = null;
+    window.Viz.state.update({ year: first, playing: true }, "cohort");
+    timer = window.setInterval(() => {
+      const year = window.Viz.state.get().year + 5;
+      window.Viz.state.emit("year", year);
+      if (year + 5 > end) pause();
+    }, 850);
+  }
+
+  function syncCohort(state) {
+    const controls = document.getElementById("cohort-controls");
+    if (!controls) return;
+    const { cohort, year } = state;
+    if (resumeTrace && (resumeTrace.year !== year || resumeTrace.cohort !== cohort)) resumeTrace = null;
+    controls.hidden = !cohort;
+    document.querySelectorAll("[data-peak]").forEach(button => {
+      button.setAttribute("aria-pressed", String(Number(button.dataset.peak) === cohort?.start));
+    });
+    if (!cohort) return;
+    const summary = document.getElementById("cohort-summary");
+    const group = window.Viz.data.cohortAt(cohort, year);
+    let text = "尚未出生";
+    if (group && group.age < 0) text = "陆续出生";
+    if (group && group.age >= 0) {
+      text = group.age + "–" + (group.age + 4) + " 岁";
+      if (group.count != null) {
+        const size = group.count >= 1e8 ? (group.count / 1e8).toFixed(2) + " 亿" : Math.round(group.count / 1e4) + " 万";
+        text += " · " + size + "人";
+      } else text += " · 跨两组";
+    }
+    summary.textContent = cohort.baseYear + " 年 0–4 岁组 → " + text;
+    summary.title = cohort.start + " 年中至 " + cohort.baseYear + " 年中出生，" +
+      cohort.enterStart + "–" + cohort.enterEnd + " 年陆续满 65 岁。每隔五年显示对应年龄组人数。";
+    document.getElementById("play-cohort").textContent = tracing ? "暂停轨迹" : resumeTrace ? "继续轨迹" : "播放轨迹";
+  }
+
   function syncControls(state) {
+    syncCohort(state);
+    const growth = document.getElementById("toggle-growth");
+    if (growth && growth.getAttribute("aria-pressed") !== String(state.showGrowth)) {
+      document.getElementById("chart-age-structure").hidden = state.showGrowth;
+      document.getElementById("chart-growth").hidden = !state.showGrowth;
+      document.getElementById("age-structure-heading").textContent =
+        state.showGrowth ? "65 岁及以上人口增量（万人）" : "中国人口年龄结构";
+      growth.textContent = state.showGrowth ? "年龄结构" : "增量分解";
+      growth.setAttribute("aria-pressed", String(state.showGrowth));
+    }
     const range = document.getElementById("year-range");
     const controlYear = document.getElementById("control-year");
     const controlEra = document.getElementById("control-era");
@@ -229,11 +299,22 @@
       if (document.hidden) pause();
     });
 
+    document.querySelectorAll("[data-peak]").forEach(button => {
+      const year = Number(button.dataset.peak);
+      button.title = "追踪 " + year + " 年中至 " + (year + 5) + " 年中出生的群体";
+      button.setAttribute("aria-label", button.title);
+      button.addEventListener("click", () => trackBirth(year));
+    });
+    document.getElementById("clear-cohort")?.addEventListener("click", () => trackBirth(null));
+    document.getElementById("play-cohort")?.addEventListener("click", playCohort);
+    document.getElementById("toggle-growth")?.addEventListener("click", () => {
+      window.Viz.state.update({ showGrowth: !window.Viz.state.get().showGrowth }, "growth");
+    });
     document.getElementById("clear-brush")?.addEventListener("click", () => window.Viz.state.emit("brush", null));
     document.getElementById("clear-comparison")?.addEventListener("click", () => window.Viz.state.emit("country", null));
     initSettings();
     window.Viz.state.subscribe(syncControls);
   }
 
-  window.Viz.controls = { init: init, pause: pause };
+  window.Viz.controls = { init: init, pause: pause, trackBirth };
 })();

@@ -51,7 +51,7 @@
     const rect = plotEl.getBoundingClientRect();
     const width = Math.max(250, rect.width || hostEl.clientWidth || 480);
     const height = Math.max(200, rect.height || 430);
-    if (lastState && state.compareCountry === lastState.compareCountry &&
+    if (lastState && state.cohort === lastState.cohort && state.compareCountry === lastState.compareCountry &&
         width === lastWidth && height === lastHeight) {
       if (state.year !== lastState.year) positionYear(state, true);
       lastState = state;
@@ -159,6 +159,16 @@
       .y(function (point) { return y(point.value); });
 
     const selectedCode = state.compareCountry;
+    if (state.cohort && state.cohort.enterStart < LAST_YEAR) {
+      const { enterStart, enterEnd } = state.cohort;
+      const segment = allSeries.find(s => s.code === "CHN").data
+        .filter(point => point.year >= enterStart && point.year <= enterEnd);
+      const entry = root.append("g").attr("class", "compare-entry").attr("pointer-events", "none");
+      entry.append("rect").attr("x", x(enterStart)).attr("width", x(enterEnd) - x(enterStart))
+        .attr("height", innerHeight).attr("fill", "#edb12e").attr("opacity", 0.14);
+      entry.append("path").attr("d", line(segment)).attr("fill", "none").attr("stroke", "#ffc454")
+        .attr("stroke-linecap", "round").attr("stroke-width", 8);
+    }
     const seriesGroup = root.append("g").attr("class", "compare-series");
     const endpoints = allSeries.map(series => ({ code: series.code, y: y(series.data.at(-1).value) }))
       .sort((a, b) => a.y - b.y);

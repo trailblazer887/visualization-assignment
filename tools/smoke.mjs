@@ -412,6 +412,65 @@ async function main() {
   await screenshot("smoke-desktop.png");
   pass("桌面整页截图");
 
+  await clickTrendCurve("CHN", "birth", 1963);
+  await frames();
+  assert.deepEqual(await evaluate(`[Viz.state.get().cohort?.start,
+    document.querySelectorAll('.cohort-trail .cohort-stop').length,
+    document.querySelectorAll('.cohort-bar').length, document.querySelectorAll('.age-entry path').length,
+    document.querySelectorAll('.compare-entry').length, document.querySelectorAll('.cohort-birth-window').length,
+    document.querySelector('#cohort-summary').textContent]`),
+    [1963, 17, 2, 1, 1, 1, "1968 年 0–4 岁组 → 55–59 岁 · 1.14 亿人"]);
+  await rpc("Input.dispatchMouseEvent", { type: "mouseMoved", x: 5, y: 5 });
+  await sleep(230);
+  if (process.env.VIZ_SCREENSHOT_DIR) await screenshot("cohort-desktop.png");
+  await evaluate("document.getElementById('toggle-growth').click()");
+  await frames();
+  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('.growth-value'), d => d.textContent)`),
+    ["+7024", "−4213", "+2811", "+10399", "−4686", "+5713"]);
+  assert.equal(await evaluate("document.querySelector('.growth-summary').textContent.includes('2.03 倍')"), true);
+  await evaluate("Viz.state.emit('year', 2033)");
+  await frames();
+  await sleep(230);
+  assert.equal(await evaluate("document.getElementById('cohort-summary').textContent.includes('65–69 岁 · 1.04 亿人')"), true);
+  if (process.env.VIZ_SCREENSHOT_DIR) await screenshot("growth-desktop.png");
+  await evaluate("document.getElementById('play-cohort').click()");
+  await frames();
+  assert.deepEqual(await evaluate("[Viz.state.get().year, Viz.state.get().playing]"), [1968, true]);
+  await evaluate(`new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error('轨迹没有前进')), 3500);
+    const unsubscribe = Viz.state.on(state => {
+      if (state.year !== 1973) return;
+      unsubscribe();
+      clearTimeout(timeout);
+      document.getElementById('play-cohort').click();
+      resolve();
+    });
+  })`);
+  assert.deepEqual(await evaluate("[Viz.state.get().year, Viz.state.get().playing]"), [1973, false]);
+  await evaluate("document.getElementById('play-cohort').click()");
+  assert.deepEqual(await evaluate("[Viz.state.get().year, Viz.state.get().playing]"), [1973, true]);
+  assert.deepEqual(await evaluate(`new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error('轨迹没有自动结束')), 18000);
+    const steps = [];
+    const unsubscribe = Viz.state.on((state, type) => {
+      if (type === "year") steps.push(state.year);
+      if (state.playing) return;
+      unsubscribe();
+      clearTimeout(timeout);
+      resolve(steps);
+    });
+  })`), [1978, 1983, 1988, 1993, 1998, 2003, 2008, 2013, 2018, 2023, 2028, 2033]);
+  await evaluate(`document.getElementById("toggle-growth").click();
+    document.querySelector('[data-peak="1987"]').click(); Viz.state.emit("year", 2023)`);
+  await frames();
+  assert.deepEqual(await evaluate(`[document.querySelectorAll('.cohort-bar').length,
+    document.querySelectorAll('.age-entry path, .compare-entry').length,
+    document.querySelector('#cohort-summary').textContent.includes('跨两组')]`), [4, 0, true]);
+  await evaluate("document.getElementById('clear-cohort').click()");
+  await frames();
+  assert.equal(await evaluate("document.querySelectorAll('.cohort-trail, .cohort-bar, .cohort-birth-window').length"), 0);
+  pass("出生率曲线联动四图、轨迹播放与暂停、跨组提示和老年人口增量分解");
+
   await clickCompareCurve("JPN");
   assert.equal(await evaluate("Viz.state.get().compareCountry"), "JPN");
   assert.equal(await evaluate("document.querySelector('#chart-pyramid .py-compare-line').dataset.country"), "JPN");
@@ -690,6 +749,31 @@ async function main() {
     }, `${width}×${height} 的桌面窗口应完整显示四张图`);
   }
   pass("常见桌面窗口尺寸下四张图均可在一屏查看");
+
+  await evaluate(`document.querySelector('[data-peak="1963"]').click();
+    document.getElementById("toggle-growth").click(); Viz.state.emit("year", 2033)`);
+  await frames();
+  await sleep(220);
+  if (process.env.VIZ_SCREENSHOT_DIR) await screenshot("growth-compact.png");
+  assert.equal(await evaluate(`Array.from(document.querySelectorAll(".chart-heading, #chart-growth"))
+    .every(el => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1)`), true);
+  await evaluate("document.getElementById('clear-cohort').click(); Viz.state.emit('year', 1950)");
+  await frames();
+  assert.equal(await evaluate("document.querySelectorAll('.growth-period').length"), 2);
+  if (process.env.VIZ_SCREENSHOT_DIR) await screenshot("growth-history.png");
+  await evaluate("Viz.state.emit('year', 2050)");
+  await frames();
+  assert.equal(await evaluate("document.querySelector('#chart-growth .growth-period').textContent.includes('2040–2045')"), true);
+  await evaluate(`document.querySelector('[data-peak="2016"]').click();
+    document.getElementById('toggle-growth').click()`);
+  await frames();
+  assert.equal(await evaluate("document.querySelector('.cohort-trail text').textContent.includes('2081–2086')"), true);
+  if (process.env.VIZ_SCREENSHOT_DIR) await screenshot("cohort-late.png");
+  await clickCompareCurve("JPN");
+  assert.equal(await evaluate("Viz.state.get().cohort"), null);
+  await evaluate("document.getElementById('clear-comparison').click()");
+  await frames();
+  pass("小桌面下的增量分解、首末年份、2050 年后满 65 岁的群体与国家对比切换");
 
   if (!process.argv.includes("--desktop")) await checkMobile();
 

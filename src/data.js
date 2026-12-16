@@ -57,7 +57,45 @@
     return countryData(countryCode).rates;
   }
 
+  // A midyear 0–4 bin covers births between two midyear boundaries.
+  function birthCohort(start) {
+    return { start, baseYear: start + 5, enterStart: start + 65, enterEnd: start + 70 };
+  }
+
+  function cohortAt(cohort, year) {
+    if (!cohort || year <= cohort.start) return null;
+    const age = year - cohort.baseYear;
+    const first = Math.max(0, Math.floor(age / 5));
+    const last = Math.floor((age + 4) / 5);
+    let count = null;
+    // Between five-year anchors the cohort occupies parts of two bins.
+    if (age >= 0 && first === last) {
+      const i = yearIndex(countries.CHN, year);
+      if (i >= 0) count = countries.CHN.male[i][first] + countries.CHN.female[i][first];
+    }
+    return { first, last, age, count };
+  }
+
+  function ageingChange(start) {
+    const end = start + 5;
+    const china = countries.CHN;
+    const a = yearIndex(china, start);
+    const b = yearIndex(china, end);
+    if (a < 0 || b < 0) return null;
+    const older = i => sum(china.male[i].slice(13)) + sum(china.female[i].slice(13));
+    const initial = older(a);
+    const final = older(b);
+    const entrants = china.male[b][13] + china.female[b][13];
+    const remaining = final - entrants;
+    return { start, end, initial, final, entrants, remaining,
+      existingChange: remaining - initial, net: final - initial };
+  }
+
   window.Viz.data = {
+    birthCohort,
+    cohortAt,
+    ageingChange,
+
     meta: function () {
       return Object.assign({}, raw.meta, {
         years: raw.meta.years.slice(),

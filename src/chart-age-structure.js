@@ -39,7 +39,7 @@
       .attr('font-family', 'inherit');
     svg.append('defs').selectAll('linearGradient').data(bands).join('linearGradient')
       .attr('id', d => `age-fill-${d.key}`).attr('gradientUnits', 'userSpaceOnUse');
-    for (const layer of ['grid', 'areas', 'year-axis', 'boundary']) {
+    for (const layer of ['grid', 'areas', 'entry', 'year-axis', 'boundary']) {
       svg.append('g').attr('class', `age-${layer}`);
     }
     active = svg.append('g').attr('class', 'age-year');
@@ -184,7 +184,9 @@
   }
 
   function render(nextState) {
-    const changed = nextState.year !== state?.year;
+    if (host.hidden) return;
+    const cohortChanged = nextState.cohort !== state?.cohort;
+    const changed = nextState.year !== state?.year || cohortChanged;
     state = nextState;
     const box = host.getBoundingClientRect();
     const style = window.getComputedStyle(host);
@@ -193,6 +195,17 @@
     const resized = width !== nextWidth || height !== nextHeight;
     if (!resized && !changed) return;
     if (resized) layout(nextWidth, nextHeight);
+    if (resized || cohortChanged) {
+      const entry = state.cohort;
+      const segment = entry ? layers[2].filter(d =>
+        d.data.year >= entry.enterStart && d.data.year <= entry.enterEnd) : [];
+      const area = d3.area().x(d => x(d.data.year)).y0(d => y(d[0])).y1(d => y(d[1]));
+      svg.select('.age-entry').selectAll('path').data(segment.length > 1 ? [segment] : []).join('path')
+        .attr('d', area).attr('fill', '#ec822d').attr('stroke', '#ffce61')
+        .attr('stroke-width', 2.5).attr('pointer-events', 'none');
+    }
+    const entering = state.cohort && state.year >= state.cohort.enterStart && state.year <= state.cohort.enterEnd;
+    svg.select('.age-entry path').attr('fill', entering ? '#ffb634' : '#ec822d');
     move(active, state, !resized).attr('transform', `translate(${x(state.year)},0)`);
     positionLabels(!resized);
     overlay.attr('aria-valuenow', state.year).attr('aria-valuetext',

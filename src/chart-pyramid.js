@@ -107,6 +107,8 @@
       };
     });
     const rows = series[0].rows;
+    const group = state.cohort && ctx.data.cohortAt(state.cohort, state.year);
+    const tracked = d => !!group && d.index >= group.first && d.index <= group.last;
     const shareSeries = primaryCurveCountry === 'CHN' ? series : [...series].reverse();
     const bandEdges = [bottom, ...bands.slice(0, -1).map(band => center(ageGroups[band.max]) - y.step() / 2), top];
     const pyramidRegions = rows.map(row => ({
@@ -163,8 +165,10 @@
         .attr('class', `py-bar py-bar-${sex}`).attr('data-age', d => d.age).attr('data-value', d => d[sex])
         .attr('y', d => y(d.age)).attr('height', y.bandwidth())
         .attr('fill', d => colorFor(d.index)).attr('fill-opacity', projection ? 0.83 : 1)
-        .attr('stroke', d => d.age === activeRow?.id ? ink : 'none')
-        .attr('stroke-width', d => d.age === activeRow?.id ? 1.3 : 0);
+        .classed('cohort-bar', tracked)
+        .attr('stroke', d => tracked(d) ? '#ffbe35' : d.age === activeRow?.id ? ink : 'none')
+        .attr('stroke-width', d => tracked(d) ? 2.4 : d.age === activeRow?.id ? 1.3 : 0)
+        .attr('stroke-dasharray', d => tracked(d) && group.count == null ? '4 2' : null);
       move(marks, state, animate).attr('x', d => left ? scale(d[sex]) : zero)
         .attr('width', d => Math.abs(scale(d[sex]) - zero));
     }
@@ -178,6 +182,7 @@
     } else {
       for (const layer of ['fills', 'lines', 'countries']) plot.select('.py-' + layer).selectAll('*').remove();
       drawHeatmap(lineZero, lineEnd, top, bottom, center, y.step(), animate);
+      drawCohort(lineZero, lineEnd, center, y.step(), animate);
     }
     plot.select('.py-labels').selectAll('line').data([bandEdges[2]]).join('line')
       .attr('x1', 0).attr('x2', lineEnd).attr('y1', d => d).attr('y2', d => d)
@@ -185,8 +190,8 @@
     plot.select('.py-labels').selectAll('text').data(rows, d => d.age).join('text')
       .attr('x', (axisEnd + lineZero) / 2).attr('y', d => center(d.age))
       .attr('text-anchor', 'middle').attr('dominant-baseline', 'middle').attr('font-size', ageFontSize)
-      .attr('fill', d => d.index >= 13 ? '#ac4717' : ink)
-      .attr('font-weight', d => d.age === activeRow?.id || d.index === 13 ? 700 : 400).text(d => d.age.replace('-', '–'));
+      .attr('fill', d => tracked(d) ? '#935709' : d.index >= 13 ? '#ac4717' : ink)
+      .attr('font-weight', d => tracked(d) || d.age === activeRow?.id || d.index === 13 ? 700 : 400).text(d => d.age.replace('-', '–'));
     const axes = plot.select('.py-axes');
     axes.selectChildren('g').data(comparing ? [scaleMen, scaleWomen, scaleShare] : [scaleMen, scaleWomen]).join('g')
       .attr('transform', `translate(0,${bottom})`).each(function (scale, index) {
@@ -274,7 +279,7 @@
     heatLayer.append('g').attr('class', 'py-heat-axis').selectAll('text').data(times).join('text')
       .attr('x', x).attr('y', bottom + 20).attr('text-anchor', 'middle')
       .attr('font-size', 12).attr('fill', t => t === forecast ? '#8e5a30' : '#50666e')
-      .text(t => t === forecast ? t + ' 起预测' : t);
+      .text(t => t);
 
     heatCursor = heatLayer.append('g').attr('class', 'py-heat-year')
       .attr('transform', `translate(${x(state.year)},0)`);
@@ -309,9 +314,61 @@
       })
       .on('click', event => {
         const year = heatYears[columnAt(d3.pointer(event, svg.node())[0])];
-        Viz.controls?.pause();
         ctx.emit('year', year);
       });
+  }
+
+  function drawCohort(left, right, center, step, animate) {
+    const { cohort, year } = state;
+    const trail = heatLayer.selectAll('.cohort-trail').data(cohort ? [cohort] : []).join('g')
+      .attr('class', 'cohort-trail').attr('pointer-events', 'none');
+    if (!cohort) return;
+
+    const { baseYear, enterEnd } = cohort;
+    const last = heatYears.at(-1);
+    const x = t => left + (t - heatYears[0] + .5) * (right - left) / heatYears.length;
+    const y = t => center(ageGroups[0]) - (t - baseYear) * step / 5;
+    if (+trail.attr('data-base') !== baseYear) {
+      trail.selectAll('*').remove();
+      trail.attr('data-base', baseYear);
+      const forecast = Math.max(baseYear, ctx.data.meta().projectionFrom - 1);
+      const line = d3.line().x(x).y(y);
+      const gold = '#ffca43';
+      trail.append('path').attr('d', line([baseYear, last])).attr('stroke', '#513b17')
+        .attr('stroke-width', 5).attr('opacity', .52);
+      for (const [from, to, dash] of [[baseYear, forecast, null], [forecast, last, '5 3']]) {
+        if (to <= from) continue;
+        trail.append('path').attr('d', line([from, to])).attr('stroke', gold)
+          .attr('stroke-width', 2.6).attr('stroke-dasharray', dash);
+      }
+      trail.selectAll('.cohort-stop').data(d3.range(baseYear, last + 1, 5))
+        .join('circle').attr('class', 'cohort-stop').attr('cx', x).attr('cy', y)
+        .attr('r', t => t === enterEnd ? 5 : 2.8).attr('fill', gold)
+        .attr('stroke', '#714813').attr('stroke-width', 1);
+      const beyond = enterEnd > last;
+      const anchorX = beyond ? right : x(enterEnd);
+      const anchorY = beyond ? center(ageGroups[13]) + step / 2 : y(enterEnd);
+      const label = trail.append('g').attr('transform', `translate(${anchorX},${anchorY})`);
+      const w = Math.min(172, anchorX - left - 24);
+      const leader = beyond ? 'M-23,-19H-3M-9,-24L-3,-19L-9,-14' : 'M-4,-4L-16,-19H-23';
+      label.append('path').attr('d', leader)
+        .attr('stroke', '#915c12').attr('stroke-width', 1.5).attr('fill', 'none');
+      label.append('rect').attr('x', -23 - w).attr('y', -30).attr('width', w).attr('height', 22)
+        .attr('rx', 4).attr('fill', '#fff6da').attr('stroke', '#edb950');
+      label.append('text').attr('x', -23 - w / 2).attr('y', -15).attr('text-anchor', 'middle')
+        .attr('font-size', w < 158 ? 11 : 12).attr('font-weight', 650).attr('fill', '#75450b')
+        .text(cohort.enterStart + '–' + enterEnd + ' 年陆续满 65 岁');
+      trail.append('line').attr('class', 'cohort-guide').attr('x1', left)
+        .attr('stroke', gold).attr('stroke-width', 1.6).attr('stroke-dasharray', '4 3');
+      trail.append('circle').attr('class', 'cohort-now').attr('r', 6)
+        .attr('fill', '#ffb81d').attr('stroke', 'white').attr('stroke-width', 2.5);
+    }
+    const t = Math.max(year, baseYear);
+    const visible = year >= baseYear ? 'visible' : 'hidden';
+    move(trail.select('.cohort-now').attr('visibility', visible), state, animate)
+      .attr('cx', x(t)).attr('cy', y(t));
+    move(trail.select('.cohort-guide').attr('visibility', visible), state, animate)
+      .attr('x2', x(t)).attr('y1', y(t)).attr('y2', y(t));
   }
 
   function drawProfiles(shareSeries, shareRegions, scaleShare, center, top, bottom, lineZero, lineEnd, animate) {

@@ -1074,6 +1074,29 @@ main {
   white-space: pre;
 }
 .chart-heading button:hover { background: #d9eeeb; }
+.dashboard [hidden] { display: none; }
+.peak-choices, .cohort-controls {
+  display: flex;
+  align-items: center;
+  gap: clamp(4px, .48vw, 9px);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.peak-choices { margin-left: auto; }
+.peak-choices span { margin-right: 3px; }
+.peak-choices button { padding-inline: 7px; }
+.peak-choices button[aria-pressed="true"], .cohort-controls button {
+  color: #744709;
+  background: #fff5d9;
+  border-color: #e8c16c;
+}
+.cohort-controls button:hover, .peak-choices button[aria-pressed="true"]:hover { background: #ffebba; }
+#cohort-summary { color: #824e08; font-weight: 600; }
+#clear-brush { margin-left: 10px; }
+#clear-cohort { padding-inline: 6px; }
+#chart-growth svg { display: block; font-variant-numeric: tabular-nums; }
+.growth-bar:focus-visible { outline: 2px solid #14665e; }
+
 
 .panel-heading {
   min-height: 91px;

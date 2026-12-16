@@ -150,6 +150,28 @@ check("图 3 的 65+ 与 0–14 序列长度和范围正确", function () {
   }
 });
 
+check("出生群体仅在对齐的五岁年龄组上报告规模", function () {
+  const cohort = data.birthCohort(1963);
+  assert.equal(data.cohortAt(cohort, 1963), null);
+  assert.equal(data.cohortAt(cohort, 1965).count, null);
+  assert.equal(data.cohortAt(cohort, 1968).count, 133938139);
+  assert.equal(data.cohortAt(cohort, 2023).count, 114074120);
+  const between = data.cohortAt(cohort, 2024);
+  assert.deepEqual([between.first, between.last, between.count], [11, 12, null]);
+  assert.equal(data.cohortAt(cohort, 2033).count, data.ageingChange(2028).entrants);
+});
+
+check("每个五年区间的新进入人数和原有群体变动之和等于老年人口净变化", function () {
+  const ages = data.ageStructure();
+  for (let year = 1950; year <= 2045; year++) {
+    const change = data.ageingChange(year);
+    assert.equal(change.net, change.entrants + change.existingChange);
+    assert.equal(change.net, ages.age65plus[year + 5 - 1950] - ages.age65plus[year - 1950]);
+  }
+  assert.equal(data.ageingChange(2023).net, 28111075);
+  assert.equal(data.ageingChange(2028).net, 57133243);
+});
+
 check("最新值契约与 README 基准一致", function () {
   assert.deepEqual(JSON.parse(JSON.stringify(data.latest())), {
     popYear: 2025,
