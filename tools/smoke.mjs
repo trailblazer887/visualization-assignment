@@ -276,7 +276,7 @@ async function main() {
     };
   })()`), {
     title: "中国人口老龄化可视分析系统",
-    groupName: "第8组：组名位置",
+    groupName: "第7组",
     background: "rgb(32, 32, 32)",
     controlsInOrder: true,
     oldControls: 0,
