@@ -5,7 +5,7 @@ import path from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const imagesDir = path.join(rootDir, "images");
+const imagesDir = process.env.VIZ_SCREENSHOT_DIR || path.join(rootDir, "images");
 const tempDir = path.join(rootDir, "tmp", "chrome-smoke-" + process.pid);
 const chromeCandidates = [
   process.env.CHROME_PATH,
@@ -23,11 +23,9 @@ const pageUrl = pathToFileURL(path.join(rootDir, "index.html")).href;
 const chrome = spawn(chromePath, [
   "--headless=new",
   "--disable-gpu",
-  "--no-sandbox",
   "--disable-background-networking",
   "--disable-dev-shm-usage",
   "--no-first-run",
-  "--allow-file-access-from-files",
   "--remote-debugging-port=" + port,
   "--user-data-dir=" + tempDir,
   "--window-size=1440,1100",
@@ -101,6 +99,17 @@ async function screenshot(fileName) {
     clip: { x: 0, y: 0, width: size.width, height: size.height, scale: 1 }
   });
   writeFileSync(path.join(imagesDir, fileName), Buffer.from(capture.data, "base64"));
+}
+
+async function captureSettings(fileName) {
+  if (!process.env.VIZ_SCREENSHOT_DIR) return;
+  await sleep(200);
+  const clip = await evaluate(`(() => {
+    const box = document.querySelector('#year-settings').getBoundingClientRect();
+    return { x: box.left - 72, y: box.top - 54, width: box.width + 144, height: box.height + 108, scale: 1.5 };
+  })()`);
+  const shot = await rpc("Page.captureScreenshot", { format: "png", clip });
+  writeFileSync(path.join(imagesDir, fileName), Buffer.from(shot.data, "base64"));
 }
 
 async function clickCompareCurve(country) {
@@ -232,7 +241,7 @@ async function main() {
   const initial = await evaluate(`(() => ({
     year: Viz.state.get().year,
     pyramidBars: document.querySelectorAll('#chart-pyramid .py-bar').length,
-    pyramidLines: document.querySelectorAll('#chart-pyramid .py-total-line').length,
+    heatCells: document.querySelectorAll('#chart-pyramid .py-cell').length,
     ageLayers: document.querySelectorAll('#chart-age-structure .age-layer').length,
     countryLines: document.querySelectorAll('#chart-compare .compare-series-item').length,
     rateLines: document.querySelectorAll('#chart-trend .rate-line').length,
@@ -242,7 +251,7 @@ async function main() {
   }))()`);
   assert.equal(initial.year, 2023);
   assert.equal(initial.pyramidBars, 42);
-  assert.equal(initial.pyramidLines, 1);
+  assert.equal(initial.heatCells, 21 * 101);
   assert.equal(initial.ageLayers, 3);
   assert.equal(initial.countryLines, 5);
   assert.equal(initial.rateLines, 6);
@@ -264,7 +273,7 @@ async function main() {
     const play = toolbar.querySelector('#play-button');
     const settings = toolbar.querySelector('#settings-button');
     return {
-      title: toolbar.querySelector('h1').textContent,
+      title: toolbar.querySelector('h1').textContent.trim(),
       groupName: group.textContent,
       background: getComputedStyle(toolbar).backgroundColor,
       controlsInOrder: group.getBoundingClientRect().right <= play.getBoundingClientRect().left &&
@@ -277,19 +286,19 @@ async function main() {
   })()`), {
     title: "中国人口老龄化可视分析系统",
     groupName: "第7组",
-    background: "rgb(32, 32, 32)",
+    background: "rgb(23, 47, 54)",
     controlsInOrder: true,
     oldControls: 0,
     settingsMax: "2050",
     ageMax: "2050",
     ageEndLabel: "2050"
   });
-  pass("顶部黑栏显示系统标题和组名，组名位于播放键左侧");
+  pass("顶部显示系统标题和组名，组名位于播放键左侧");
 
   assert.equal(await evaluate("document.querySelectorAll('.hero, .kpi-section, footer').length"), 0);
   assert.doesNotMatch(await evaluate("document.querySelector('#chart-pyramid svg').textContent"), /中国\s*·\s*2023 年/);
   assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('#chart-pyramid .py-column-label'), label => label.textContent)"),
-    ["男", "女", "年龄组人口占比"]);
+    ["男", "女", "（万人）", "年龄", "各年龄组占全国人口比例"]);
   assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.visual-grid .chart-title'), title => title.textContent)"),
     ["中国人口金字塔", "五国老龄化趋势", "中国人口年龄结构", "出生、死亡与自然增长趋势"]);
   pass("四张图均有简短标题");
@@ -303,11 +312,62 @@ async function main() {
       panels.every(panel => {
         const css = getComputedStyle(panel);
         return css.backgroundColor === white && css.borderRadius === '0px' && css.boxShadow === 'none' &&
-          css.borderColor === 'rgb(189, 189, 189)' && css.borderWidth === '2px';
-      }) && getComputedStyle(grid).gap === '4px' &&
-      getComputedStyle(grid.querySelector('.bottom-charts')).gap === '4px';
+          parseFloat(css.borderLeftWidth) <= 1 && css.borderRightWidth === '0px' &&
+          parseFloat(getComputedStyle(panel.querySelector('h2')).fontSize) >= 16;
+      }) && getComputedStyle(grid).gap === '0px' &&
+      getComputedStyle(grid.querySelector('.bottom-charts')).borderTopWidth === '1px';
   })()`), true);
-  pass("首页为纯白背景，图表采用灰色直角边框和 4px 间距");
+  pass("桌面图表使用白底、细分隔线与清晰标题");
+
+  assert.deepEqual(await evaluate(`(() => {
+    const rows = [...document.querySelectorAll('.country-rank')].map(group => {
+      const code = group.parentNode.dataset.country;
+      const share = Viz.data.compare(code, 65).values.at(-1);
+      const bar = group.querySelector('.country-rank-bar');
+      return {
+        correct: group.querySelector('.country-rate').textContent === (share * 100).toFixed(1) + '%',
+        width: +bar.getAttribute('width'), y: +bar.getAttribute('y')
+      };
+    }).sort((a,b) => a.y - b.y);
+    const fills = [...document.querySelectorAll('.rate-gaps path')];
+    return {
+      ranked: rows.length === 5 && rows.every((row, i) => row.correct && (!i || rows[i-1].width > row.width)),
+      signs: new Set(fills.map(path => path.getAttribute('fill'))).size,
+      crossings: fills.every((p,i) => !i || (p.__data__.rows[0].birth === p.__data__.rows[0].death &&
+        p.__data__.rows[0].year === fills[i-1].__data__.rows.at(-1).year)),
+      labels: document.querySelectorAll('.age-label text').length
+    };
+  })()`), { ranked: true, signs: 2, crossings: true, labels: 3 });
+  pass("2050 年排名、差值色带交点与年龄占比标签正确");
+
+  await evaluate(`(() => {
+    const hit = document.querySelector('.py-heat-hit');
+    const p = hit.getBoundingClientRect();
+    hit.dispatchEvent(new MouseEvent('click', {clientX: p.left + p.width * .5, clientY: p.top + 2}));
+  })()`);
+  await frames();
+  assert.deepEqual(await evaluate(`[Viz.state.get().year, document.querySelector('#year-range').value,
+    document.querySelector('#control-year').textContent, document.querySelector('#old-share').textContent]`),
+    [2000, "2000", "2000", await evaluate("(Viz.data.share(2000,65)*100).toFixed(1)+'%'")]);
+  await evaluate(`(() => {
+    const range = document.querySelector('#year-range');
+    range.value = 2023;
+    range.dispatchEvent(new Event('input'));
+  })()`);
+  await frames();
+  assert.equal(await evaluate("Viz.state.get().year"), 2023);
+  pass("热力图、顶部年份滑块及 65 岁以上占比联动");
+
+  await evaluate(`document.querySelector('.compare-series-item[data-country="USA"] .country-rank-bar')
+    .dispatchEvent(new MouseEvent("click", { bubbles: true }))`);
+  await frames();
+  assert.deepEqual(await evaluate(`[Viz.state.get().compareCountry, document.querySelectorAll('.py-cell').length,
+    document.querySelectorAll('.py-total-line').length, document.querySelector('#clear-comparison').hidden]`),
+    ["USA", 0, 2, false]);
+  await evaluate("document.querySelector('#clear-comparison').click()");
+  await frames();
+  assert.equal(await evaluate("document.querySelectorAll('.py-cell').length"), 21 * 101);
+  pass("点击排名条切换两国曲线，取消后恢复热力图");
 
   assert.equal(await evaluate("document.querySelectorAll('.panel-note, .compare-legend, .metric-switch, .population-toggle, .trend-annotations').length"), 0);
   assert.equal(await evaluate("document.querySelector('#chart-compare .axis-label').textContent"), "65 岁及以上占比");
@@ -343,11 +403,12 @@ async function main() {
   assert.equal(await evaluate(`(() => {
     const age = document.querySelector('.panel-age').getBoundingClientRect();
     const trend = document.querySelector('.panel-trend').getBoundingClientRect();
-    return age.right < trend.left && age.top === trend.top && age.height === trend.height &&
+    return age.right <= trend.left && age.top === trend.top && age.height === trend.height &&
       Math.abs(trend.width - age.width * 2) < 1;
   })()`), true);
   pass("桌面端年龄结构图与出生死亡趋势图的宽度比为 1:2");
 
+  await sleep(200);
   await screenshot("smoke-desktop.png");
   pass("桌面整页截图");
 
@@ -355,10 +416,11 @@ async function main() {
   assert.equal(await evaluate("Viz.state.get().compareCountry"), "JPN");
   assert.equal(await evaluate("document.querySelector('#chart-pyramid .py-compare-line').dataset.country"), "JPN");
   assert.equal(await evaluate("document.querySelectorAll('#chart-trend .rate-projection-line').length"), 6);
-  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('.trend-legend span'), item => item.textContent)`),
+  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('.trend-legend button span'), item => item.textContent)`),
     ["出生率", "死亡率", "自然增长率"]);
   assert.equal(await evaluate(`document.querySelector('.compare-series-item[data-country="JPN"]').getAttribute('aria-pressed')`), "true");
 
+  if (process.env.VIZ_SCREENSHOT_DIR) await screenshot("compare-desktop.png");
   await clickPyramidCurve("JPN");
   assert.equal(await evaluate(`(() => {
     const chart = document.querySelector('#chart-pyramid');
@@ -480,12 +542,53 @@ async function main() {
   assert.deepEqual(await evaluate(`(() => {
     const form = document.querySelector('#year-settings-form');
     const { year, start, end } = form.elements;
+    const slider = document.querySelector('#settings-slider');
+    const prev = document.querySelector('#settings-prev');
+    const next = document.querySelector('#settings-next');
+    slider.value = 1950;
+    slider.dispatchEvent(new Event('input'));
+    const atStart = prev.disabled;
+    year.value = 2050;
+    year.dispatchEvent(new Event('input'));
+    const atEnd = next.disabled && slider.value === '2050';
+    slider.value = 1966;
+    slider.dispatchEvent(new Event('input'));
+    next.click();
+    const stepped = year.value;
+    prev.click();
+    start.value = 1970;
+    start.dispatchEvent(new Event('input'));
+    document.querySelector('#settings-full').click();
+    return [atStart, atEnd, stepped, year.value, slider.value, start.value, end.value, Viz.state.get().year];
+  })()`), [true, true, "1967", "1966", "1966", "1950", "2050", 2025]);
+  await captureSettings("year-settings.png");
+  await evaluate("document.querySelector('#settings-close').click()");
+  assert.equal(await evaluate("Viz.state.get().year"), 2025);
+  await evaluate("document.querySelector('#settings-button').click()");
+  assert.deepEqual(await evaluate(`(() => {
+    const form = document.querySelector('#year-settings-form');
+    const year = form.elements.year;
+    const restored = year.value;
+    year.value = 2051;
+    form.requestSubmit();
+    return [restored, year.getAttribute('aria-invalid'), document.querySelector('#year-error').hidden,
+      Viz.state.get().year];
+  })()`), ["2025", "true", false, 2025]);
+  await evaluate("document.querySelector('#settings-cancel').click()");
+  await evaluate("document.querySelector('#settings-button').click()");
+  pass("年份滑块、逐年调整、恢复全时段与取消操作保持同步");
+
+  assert.deepEqual(await evaluate(`(() => {
+    const form = document.querySelector('#year-settings-form');
+    const { year, start, end } = form.elements;
     year.value = '2040';
     start.value = '2050';
     end.value = '2048';
     form.requestSubmit();
     return [document.querySelector('#year-settings').open, end.validity.customError, Viz.state.get().year];
   })()`), [true, true, 2025]);
+  assert.equal(await evaluate("document.querySelector('#range-error').hidden"), false);
+  await captureSettings("year-settings-error.png");
 
   await evaluate(`(() => {
     const form = document.querySelector('#year-settings-form');
@@ -503,7 +606,7 @@ async function main() {
   assert.equal(await evaluate("document.querySelector('#chart-age-structure .age-hit').getAttribute('aria-valuenow')"), "2050");
   await evaluate("Viz.state.emit('year', 2100)");
   assert.equal(await evaluate("Viz.state.get().year"), 2050);
-  pass("扳手设置可调整当前年份和播放区间，并校验起止顺序");
+  pass("年份设置可调整当前年份和播放区间，并校验起止顺序");
 
   await dragBrush();
   const brushState = await evaluate("Viz.state.get().brushRange");
@@ -528,7 +631,7 @@ async function main() {
   assert.deepEqual(await evaluate("Viz.state.get().brushRange"), brushState);
   pass("有框选区间时切换指标保留选区");
 
-  await evaluate("Viz.state.emit('brush', null); true");
+  await evaluate("document.querySelector('#clear-brush').click()");
   await frames();
   assert.equal(await evaluate("Viz.state.get().brushRange"), null);
   pass("清除框选");
@@ -537,7 +640,9 @@ async function main() {
   assert.equal(await evaluate("Viz.state.get().compareCountry"), null);
   assert.equal(await evaluate("document.querySelectorAll('#chart-pyramid .py-compare-line').length"), 0);
   assert.equal(await evaluate("document.querySelectorAll('#chart-trend .rate-line').length"), 6);
-  pass("取消对比后恢复三条中国序列");
+  assert.equal(await evaluate("document.querySelectorAll('.py-cell').length"), 21 * 101);
+  assert.ok(await evaluate("document.querySelectorAll('.rate-gaps path').length") > 0);
+  pass("取消对比后恢复中国序列、热力图和差值色带");
 
   await evaluate(`(() => {
     window.playedYears = [];
@@ -557,9 +662,12 @@ async function main() {
   assert.deepEqual(playResult, [[2048, 2049, 2050, 2048], "false"]);
   pass("顶部播放图标按设置区间循环并暂停");
 
-  for (const [width, height] of [[1440, 900], [1366, 768], [1280, 720], [1024, 640]]) {
+  await evaluate("Viz.state.emit('year', 2050)");
+  await frames();
+  for (const [width, height] of [[1920, 1080], [1440, 900], [1366, 768], [1280, 720], [1024, 640]]) {
     await rpc("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
     await frames();
+    if (process.env.VIZ_SCREENSHOT_DIR && width === 1366) await screenshot("forecast-desktop.png");
     const desktop = await evaluate(`(() => {
       const page = document.documentElement;
       const panels = [...document.querySelectorAll('.dashboard .panel')];
@@ -571,18 +679,43 @@ async function main() {
         fits: page.scrollHeight <= page.clientHeight + 1 && page.scrollWidth <= page.clientWidth + 1,
         panelsVisible: panels.every(panel => panel.getBoundingClientRect().bottom + window.scrollY <= page.clientHeight + 1),
         topRowAligned: pyramid.getBoundingClientRect().top === compare.getBoundingClientRect().top,
-        compressed: pyramid.clientHeight === compare.clientHeight && pyramid.clientHeight < 560,
+        aligned: pyramid.clientHeight === compare.clientHeight && pyramid.clientHeight > 250,
         labelsSpaced: labelYs.length === 5 && labelYs.slice(1).every((y, index) => y - labelYs[index] >= 11.5),
         rendered: Math.abs(pyramid.querySelector('svg').height.baseVal.value - pyramid.clientHeight) <= 1 &&
           Math.abs(compare.querySelector('svg').viewBox.baseVal.height - compare.clientHeight) <= 1
       };
     })()`);
     assert.deepEqual(desktop, {
-      fits: true, panelsVisible: true, topRowAligned: true, compressed: true, labelsSpaced: true, rendered: true
+      fits: true, panelsVisible: true, topRowAligned: true, aligned: true, labelsSpaced: true, rendered: true
     }, `${width}×${height} 的桌面窗口应完整显示四张图`);
   }
   pass("常见桌面窗口尺寸下四张图均可在一屏查看");
 
+  if (!process.argv.includes("--desktop")) await checkMobile();
+
+  const taskAUrl = pathToFileURL(path.join(rootDir, "dev", "dev-a.html")).href;
+  for (const dataMode of ["", "?data=mock"]) {
+    const url = taskAUrl + dataMode;
+    await rpc("Page.navigate", { url });
+    let ready = false;
+    for (let attempt = 0; attempt < 80; attempt += 1) {
+      ready = await evaluate(`location.href === ${JSON.stringify(url)} &&
+        document.querySelectorAll('.py-bar').length === 42 && document.querySelectorAll('.age-layer').length === 3`);
+      if (ready) break;
+      await sleep(100);
+    }
+    assert.ok(ready, `A 自测页未显示两张图：${url}`);
+  }
+  pass("A 自测页在真实和模拟数据模式下均可运行");
+
+  assert.deepEqual(runtimeErrors, [], "页面存在运行时错误：" + runtimeErrors.join("\n | "));
+  pass("控制台无运行时错误");
+
+  console.log(`[ok] ${passes.length} 组浏览器交互检查通过`);
+  passes.forEach((name) => console.log("[ok] " + name));
+}
+
+async function checkMobile() {
   await rpc("Emulation.setDeviceMetricsOverride", {
     width: 390,
     height: 844,
@@ -632,27 +765,6 @@ async function main() {
   await clickTrendCurve("CHN", "birth", 1963, true);
   assert.equal(await evaluate("document.querySelectorAll('#chart-trend .rate-line').length"), 12);
   pass("触屏点按曲线可筛选指标，再点按恢复");
-
-  const taskAUrl = pathToFileURL(path.join(rootDir, "dev", "dev-a.html")).href;
-  for (const dataMode of ["", "?data=mock"]) {
-    const url = taskAUrl + dataMode;
-    await rpc("Page.navigate", { url });
-    let ready = false;
-    for (let attempt = 0; attempt < 80; attempt += 1) {
-      ready = await evaluate(`location.href === ${JSON.stringify(url)} &&
-        document.querySelectorAll('.py-bar').length === 42 && document.querySelectorAll('.age-layer').length === 3`);
-      if (ready) break;
-      await sleep(100);
-    }
-    assert.ok(ready, `A 自测页未显示两张图：${url}`);
-  }
-  pass("A 自测页在真实和模拟数据模式下均可运行");
-
-  assert.deepEqual(runtimeErrors, [], "页面存在运行时错误：" + runtimeErrors.join(" | "));
-  pass("控制台无运行时错误");
-
-  console.log(`[ok] ${passes.length} 组浏览器交互检查通过`);
-  passes.forEach((name) => console.log("[ok] " + name));
 }
 
 main()

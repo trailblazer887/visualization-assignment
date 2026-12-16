@@ -4,10 +4,11 @@
   window.Viz = window.Viz || {};
   window.Viz.charts = window.Viz.charts || {};
 
+  const { countries: countryColors, move } = window.Viz.chartTheme;
   const METRICS = [
-    { key: "birth", label: "出生率", color: "#2166ac" },
+    { key: "birth", label: "出生率", color: "#356fa3" },
     { key: "death", label: "死亡率", color: "#c95543" },
-    { key: "natural", label: "自然增长率", color: "#141414" }
+    { key: "natural", label: "自然增长率", color: "#183b40" }
   ];
   const PROJECTION_END_YEAR = 2050;
 
@@ -18,6 +19,7 @@
   let renderedMetric = null;
   let applyingBrush = false;
   let suppressClickUntil = 0;
+  let positionYear;
 
   function init(host, ctx) {
     hostEl = host;
@@ -30,6 +32,7 @@
     legend.innerHTML = METRICS.map(metric =>
       `<button type="button" data-trend-metric="${metric.key}"><i class="legend-stroke" style="background:${metric.color}" aria-hidden="true"></i><span>${metric.label}</span></button>`
     ).join("");
+    legend.insertAdjacentHTML("beforeend", '<span class="trend-countries"></span>');
     legend.querySelectorAll("button").forEach(button => {
       button.addEventListener("click", () => toggleMetric(button.dataset.trendMetric));
     });
@@ -55,13 +58,51 @@
     };
   }
 
+  // 在相邻年度之间按直线插值求交点，使两种填色恰好在曲线相交处交接。
+  function drawRateGap(root, points, x, y) {
+    const runs = [];
+    let run;
+    for (const point of points) {
+      if (!Number.isFinite(point.birth) || !Number.isFinite(point.death)) {
+        run = null;
+        continue;
+      }
+      const delta = point.birth - point.death;
+      const previous = run?.rows.at(-1);
+      if (!previous || point.year !== previous.year + 1) {
+        run = { positive: delta >= 0, rows: [point] };
+        runs.push(run);
+        continue;
+      }
+      if ((delta >= 0) !== run.positive) {
+        const before = previous.birth - previous.death;
+        const t = before / (before - delta);
+        const rate = previous.birth + t * (point.birth - previous.birth);
+        const crossing = { year: previous.year + t, birth: rate, death: rate };
+        run.rows.push(crossing);
+        run = { positive: !run.positive, rows: [crossing] };
+        runs.push(run);
+      }
+      run.rows.push(point);
+    }
+    const area = d3.area().x(d => x(d.year)).y0(d => y(d.death)).y1(d => y(d.birth));
+    root.append("g").attr("class", "rate-gaps").selectAll("path").data(runs).join("path")
+      .attr("class", d => d.positive ? "gap-positive" : "gap-negative")
+      .attr("fill", d => d.positive ? METRICS[0].color : METRICS[1].color)
+      .attr("fill-opacity", d => d.positive ? .17 : .25).attr("d", d => area(d.rows));
+  }
+
   function render(state, pointer) {
     if (!plotEl) return;
     if (!state.compareCountry) selectedMetric = null;
     const rect = plotEl.getBoundingClientRect();
-    if (lastState && state.year === lastState.year && state.compareCountry === lastState.compareCountry &&
+    if (lastState && state.compareCountry === lastState.compareCountry &&
         state.brushRange === lastState.brushRange && renderedMetric === selectedMetric &&
-        rect.width === lastWidth && rect.height === lastHeight) return;
+        rect.width === lastWidth && rect.height === lastHeight) {
+      if (lastState.year !== state.year) positionYear(state, true);
+      lastState = state;
+      return;
+    }
 
     lastState = state;
     lastWidth = rect.width;
@@ -76,14 +117,25 @@
       button.disabled = !compareCountry;
       button.setAttribute("aria-pressed", String(button.dataset.trendMetric === selectedMetric));
     });
+    const lineColor = (series, metric) => selectedMetric ? countryColors[series.code] : metric.color;
+    const countryLegend = hostEl.querySelector(".trend-countries");
+    countryLegend.replaceChildren();
+    if (compareCountry) {
+      for (const series of allSeries) {
+        const name = document.createElement("span");
+        name.textContent = series.name;
+        name.style.color = selectedMetric ? countryColors[series.code] : "#435458";
+        countryLegend.append(name);
+      }
+    }
     const firstYear = china.historical[0].year;
     const forecastFrom = china.projected[0]?.year;
     const lastYear = china.projected.at(-1)?.year ?? china.historical.at(-1).year;
 
     const width = Math.max(260, rect.width || hostEl.clientWidth || 720);
-    const height = Math.max(210, rect.height || 284);
+    const height = Math.max(150, rect.height || 284);
     const narrow = width < 620;
-    const margin = { top: 10, right: 25, bottom: 33, left: narrow ? 40 : 48 };
+    const margin = { top: 14, right: 20, bottom: 34, left: narrow ? 40 : 48 };
     const innerWidth = width - margin.left - margin.right;
     const innerHeight = height - margin.top - margin.bottom;
     const values = allSeries.flatMap(series => Array.from(series.byYear.values(), row =>
@@ -139,6 +191,7 @@
       .attr("x", x).attr("y", innerHeight + 19).attr("text-anchor", "middle")
       .text(year => year);
 
+    if (!compareCountry) drawRateGap(root, Array.from(china.byYear.values()), x, y);
     const rateGroup = root.append("g").attr("class", "rate-series");
     for (const series of allSeries) {
       const isChina = series.code === "CHN";
@@ -159,7 +212,7 @@
           rateGroup.append("path").datum(segment.rows)
             .attr("class", "rate-line " + segment.className)
             .attr("data-country", series.code).attr("data-metric", metric.key)
-            .attr("d", line).attr("fill", "none").attr("stroke", metric.color)
+            .attr("d", line).attr("fill", "none").attr("stroke", lineColor(series, metric))
             .attr("stroke-width", isChina ? 2.2 : 1.7).attr("stroke-dasharray", segment.dash)
             .attr("stroke-opacity", isChina ? 0.96 : 0.7)
             .attr("stroke-linecap", "round").attr("stroke-linejoin", "round");
@@ -167,10 +220,12 @@
       }
     }
 
-    if (state.year >= firstYear && state.year <= lastYear) {
-      root.append("line").attr("class", "chart-year-line")
-        .attr("x1", x(state.year)).attr("x2", x(state.year)).attr("y2", innerHeight);
-    }
+    const marker = root.append("line").attr("class", "chart-year-line").attr("y2", innerHeight);
+    positionYear = (next, animate) => {
+      marker.attr("visibility", next.year < firstYear || next.year > lastYear ? "hidden" : "visible");
+      move(marker, next, animate).attr("x1", x(next.year)).attr("x2", x(next.year));
+    };
+    positionYear(state, false);
     const hoverLayer = root.append("g").attr("class", "trend-hover").attr("pointer-events", "none");
     const hoverLine = hoverLayer.append("line")
       .attr("stroke", "rgba(23,40,44,.25)").attr("y2", innerHeight).attr("visibility", "hidden");
@@ -242,7 +297,7 @@
       hoverLine.attr("x1", x(year)).attr("x2", x(year)).attr("visibility", "visible");
       const rows = allSeries.flatMap(series => visibleMetrics.map(metric => ({
         label: series.name + " · " + metric.label,
-        color: metric.color,
+        color: lineColor(series, metric),
         rate: series.byYear.get(year)?.[metric.key]
       })));
       hoverDots.selectAll("circle").data(rows.filter(row => Number.isFinite(row.rate))).join("circle")

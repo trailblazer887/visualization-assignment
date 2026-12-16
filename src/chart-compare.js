@@ -12,13 +12,7 @@
     { code: "IND", name: "印度" }
   ];
 
-  const COLORS = {
-    CHN: "#c95543",
-    JPN: "#2166ac",
-    KOR: "#705cb3",
-    USA: "#cf9340",
-    IND: "#397f6b"
-  };
+  const { countries: COLORS, move } = window.Viz.chartTheme;
   const FIRST_YEAR = 1950;
   const LAST_YEAR = 2050;
   const METRIC_LABEL = "65 岁及以上占比";
@@ -30,11 +24,17 @@
   let lastState = null;
   let lastWidth = 0;
   let lastHeight = 0;
+  let positionYear;
+  let allSeries;
 
   function init(host, ctx) {
     hostEl = host;
     ctxRef = ctx;
     lastState = null;
+    allSeries = COUNTRIES.map(country => {
+      const { years, values } = ctx.data.compare(country.code, 65);
+      return { ...country, data: years.map((year, i) => ({ year, value: values[i] })) };
+    });
     host.innerHTML = '<div class="compare-plot"></div>';
     plotEl = host.querySelector(".compare-plot");
     tooltipEl = window.Viz.createChartTooltip(host);
@@ -51,39 +51,33 @@
     const rect = plotEl.getBoundingClientRect();
     const width = Math.max(250, rect.width || hostEl.clientWidth || 480);
     const height = Math.max(200, rect.height || 430);
-    if (lastState && state.year === lastState.year && state.compareCountry === lastState.compareCountry &&
-        width === lastWidth && height === lastHeight) return;
+    if (lastState && state.compareCountry === lastState.compareCountry &&
+        width === lastWidth && height === lastHeight) {
+      if (state.year !== lastState.year) positionYear(state, true);
+      lastState = state;
+      return;
+    }
     lastState = state;
     lastWidth = width;
     lastHeight = height;
 
-    const narrow = width < 430;
+    const narrow = width < 500;
     const margin = {
-      top: 24,
-      right: narrow ? 35 : 44,
-      bottom: narrow ? 31 : 37,
-      left: narrow ? 39 : 47
+      top: 34,
+      right: Math.max(130, Math.min(215, Math.round(width * .295))),
+      bottom: 34,
+      left: narrow ? 37 : 42
     };
-    const innerWidth = Math.max(120, width - margin.left - margin.right);
+    const innerWidth = Math.max(100, width - margin.left - margin.right);
     const innerHeight = Math.max(130, height - margin.top - margin.bottom);
-    const allSeries = COUNTRIES.map(function (country) {
-      const values = ctxRef.data.compare(country.code, 65);
-      return {
-        code: country.code,
-        name: country.name,
-        data: values.years.map(function (year, index) {
-          return { year: year, value: values.values[index] };
-        })
-      };
-    });
-
+    const forecast = ctxRef.data.meta().projectionFrom;
     const maxValue = d3.max(allSeries, function (series) {
       return d3.max(series.data, function (point) { return point.value; });
     }) || 0.4;
     const yMax = Math.min(0.55, Math.max(0.18, Math.ceil(maxValue * 11) / 10));
     const x = d3.scaleLinear().domain([FIRST_YEAR, LAST_YEAR]).range([0, innerWidth]).clamp(true);
     const y = d3.scaleLinear().domain([0, yMax]).nice().range([innerHeight, 0]);
-    const tickYears = narrow ? [1950, 1990, 2030, 2050] : [1950, 1970, 1990, 2010, 2030, 2050];
+    const tickYears = narrow ? [1950, 1975, 2000, 2025, 2050] : [1950, 1970, 1990, 2010, 2030, 2050];
 
     const activeElement = document.activeElement;
     const focusedCountry = plotEl.contains(activeElement) ? activeElement.getAttribute("data-country") : null;
@@ -105,9 +99,9 @@
 
     root.append("rect")
       .attr("class", "projection-band")
-      .attr("x", x(2024))
+      .attr("x", x(forecast))
       .attr("y", 0)
-      .attr("width", Math.max(0, x(2050) - x(2024)))
+      .attr("width", Math.max(0, x(LAST_YEAR) - x(forecast)))
       .attr("height", innerHeight);
 
     const yTicks = y.ticks(narrow ? 4 : 5);
@@ -143,28 +137,22 @@
       .join("text")
       .attr("class", "chart-tick")
       .attr("x", function (year) { return x(year); })
-      .attr("dy", "2.1em")
+      .attr("y", 20)
       .attr("text-anchor", "middle")
       .text(function (year) { return year; });
 
     root.append("text")
       .attr("class", "axis-label")
       .attr("x", 0)
-      .attr("y", -1)
+      .attr("y", -15)
       .text(METRIC_LABEL);
 
     root.append("line")
       .attr("class", "projection-divider")
-      .attr("x1", x(2024))
-      .attr("x2", x(2024))
+      .attr("x1", x(forecast))
+      .attr("x2", x(forecast))
       .attr("y1", 0)
       .attr("y2", innerHeight);
-
-    root.append("text")
-      .attr("class", "projection-label")
-      .attr("x", x(2024) + 5)
-      .attr("y", 9)
-      .text("预测");
 
     const line = d3.line()
       .x(function (point) { return x(point.year); })
@@ -174,23 +162,28 @@
     const seriesGroup = root.append("g").attr("class", "compare-series");
     const endpoints = allSeries.map(series => ({ code: series.code, y: y(series.data.at(-1).value) }))
       .sort((a, b) => a.y - b.y);
-    const labelGap = 12;
-    let nextLabelY = 6;
-    const labelYs = new Map(endpoints.map((point, index) => {
-      const ceiling = innerHeight - 6 - (endpoints.length - 1 - index) * labelGap;
-      const labelY = Math.min(ceiling, Math.max(point.y, nextLabelY));
-      nextLabelY = labelY + labelGap;
-      return [point.code, labelY];
-    }));
+    // 韩国与日本的终值很接近，向两侧错开条形，并用引线保留实际终点。
+    const labelGap = Math.min(34, innerHeight / 8);
+    const labelYs = new Map(endpoints.map(({ code, y }) => [code, y]));
+    for (let i = 1; i < endpoints.length; i++) {
+      const prev = endpoints[i - 1], cur = endpoints[i];
+      const missing = labelYs.get(prev.code) + labelGap - cur.y;
+      if (missing > 0) {
+        const lift = Math.min(missing / 2, labelYs.get(prev.code) -
+          (i === 1 ? 10 : labelYs.get(endpoints[i - 2].code) + labelGap));
+        labelYs.set(prev.code, labelYs.get(prev.code) - lift);
+        labelYs.set(cur.code, cur.y + missing - lift);
+      }
+    }
 
     allSeries.forEach(function (series) {
       const isChina = series.code === "CHN";
       const isSelected = series.code === selectedCode;
       const active = isChina || isSelected;
-      const opacity = active ? 1 : selectedCode ? 0.18 : 0.46;
-      const widthScale = active ? (isChina ? 2.8 : 2.6) : 1.45;
-      const historical = series.data.filter(function (point) { return point.year <= 2023; });
-      const projected = series.data.filter(function (point) { return point.year >= 2023; });
+      const opacity = active ? 1 : selectedCode ? 0.21 : 0.72;
+      const widthScale = active ? (isChina ? 3 : 2.65) : 1.7;
+      const historical = series.data.filter(function (point) { return point.year < forecast; });
+      const projected = series.data.filter(function (point) { return point.year >= forecast - 1; });
 
       const group = seriesGroup.append("g")
         .attr("data-country", series.code)
@@ -199,6 +192,7 @@
         .attr("tabindex", 0)
         .attr("aria-label", series.code === "CHN" ? "中国，取消对比" : "对比" + series.name)
         .attr("aria-pressed", String(isSelected))
+        .on("click", () => selectCountry(series.code))
         .on("keydown", function (event) {
           if (event.key !== "Enter" && event.key !== " ") return;
           event.preventDefault();
@@ -233,30 +227,38 @@
         .attr("r", active ? 3.2 : 2.2)
         .attr("fill", COLORS[series.code])
         .attr("opacity", opacity);
-      if (Math.abs(labelY - endY) > 1) {
-        group.append("line")
-          .attr("x1", endX + 2).attr("y1", endY)
-          .attr("x2", endX + 4).attr("y2", labelY)
-          .attr("stroke", COLORS[series.code]).attr("opacity", opacity)
-          .attr("pointer-events", "none");
-      }
-      group.append("text")
-        .attr("class", "country-end-label")
-        .classed("is-active", active)
-        .attr("x", endX + 5)
-        .attr("y", labelY + 3)
-        .text(series.name);
+      group.append("line")
+        .attr("x1", endX + 2).attr("y1", endY).attr("x2", endX + 16).attr("y2", labelY)
+        .attr("stroke", COLORS[series.code]).attr("opacity", opacity * .75);
+      const rank = group.append("g").attr("class", "country-rank");
+      const barStart = narrow ? 48 : 54;
+      const barWidth = margin.right - barStart - (narrow ? 43 : 51);
+      rank.append("rect").attr("x", endX + 4).attr("y", labelY - labelGap / 2)
+        .attr("width", margin.right - 4).attr("height", labelGap).attr("fill", "transparent");
+      rank.append("text")
+        .attr("class", "country-end-label").classed("is-active", active)
+        .attr("x", endX + 19).attr("y", labelY).attr("dy", ".35em").text(series.name);
+      rank.append("rect").attr("class", "country-rank-bar")
+        .attr("x", endX + barStart).attr("y", labelY - 5)
+        .attr("width", barWidth * last.value / y.domain()[1]).attr("height", 10)
+        .attr("fill", COLORS[series.code]).attr("opacity", opacity);
+      rank.append("text").attr("class", "country-rate").classed("is-active", active)
+        .attr("x", endX + margin.right - 1).attr("y", labelY).attr("dy", ".35em")
+        .attr("text-anchor", "end").text(d3.format(".1%")(last.value));
     });
 
-    const yearGroup = root.append("g").attr("class", "compare-year-focus");
-    if (state.year >= FIRST_YEAR && state.year <= LAST_YEAR) {
-      yearGroup.append("line")
-        .attr("class", "chart-year-line")
-        .attr("x1", x(state.year))
-        .attr("x2", x(state.year))
-        .attr("y1", 0)
-        .attr("y2", innerHeight);
-    }
+    const yearGroup = root.append("g").attr("class", "compare-year-focus").attr("pointer-events", "none");
+    const marker = yearGroup.append("line").attr("class", "chart-year-line").attr("y2", innerHeight);
+    const dots = yearGroup.selectAll("circle").data(allSeries).join("circle")
+      .attr("r", d => d.code === "CHN" || d.code === selectedCode ? 4.5 : 3)
+      .attr("opacity", d => !selectedCode || d.code === selectedCode || d.code === "CHN" ? 1 : .25)
+      .attr("fill", d => COLORS[d.code]).attr("stroke", "white").attr("stroke-width", 1.3);
+    positionYear = (next, animate) => {
+      const px = x(next.year);
+      move(marker, next, animate).attr("x1", px).attr("x2", px);
+      move(dots, next, animate).attr("cx", px).attr("cy", d => y(d.data[next.year - FIRST_YEAR].value));
+    };
+    positionYear(state, false);
 
     const interaction = root.append("g").attr("class", "compare-interaction");
     const hoverLine = interaction.append("line").attr("pointer-events", "none")

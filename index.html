@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
-  <meta name="theme-color" content="#ffffff">
+  <meta name="theme-color" content="#172f36">
   <title>中国人口老龄化可视分析系统</title>
   <link rel="stylesheet" href="src/style.css">
   <link rel="stylesheet" href="src/chart-tooltip.css">
@@ -12,7 +12,12 @@
 <body class="dashboard-page">
   <a class="skip-link" href="#dashboard">跳到数据概览</a>
   <header class="system-bar">
-    <h1>中国人口老龄化可视分析系统</h1>
+    <h1>
+      <svg class="brand-pyramid" viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke-width="3.5">
+        <path stroke="#ffab70" d="M10 4h5m2 0h5M7 10h8m2 0h9"/>
+        <path stroke="#b0ded6" d="M3 16h12m2 0h12M1 22h14m2 0h14M5 28h10m2 0h9"/>
+      </svg>
+      中国人口老龄化可视分析系统</h1>
     <div class="system-actions">
       <span class="system-group">第7组</span>
       <button id="play-button" class="system-icon-button" type="button" aria-label="播放人口年份动画" aria-pressed="false">
@@ -23,11 +28,21 @@
           <path fill="currentColor" d="M6 4h4v16H6zm8 0h4v16h-4z"></path>
         </svg>
       </button>
-      <button id="settings-button" class="system-icon-button settings-trigger" type="button" aria-label="年份设置" aria-haspopup="dialog" aria-controls="year-settings">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M21 7a5 5 0 0 1-6.6 4.7l-8.2 8.2a2 2 0 0 1-2.8-2.8l8.2-8.2A5 5 0 0 1 18 2.4l-3.6 3.6 2.6 2.6 3.6-3.6c.3.6.4 1.2.4 2z"></path>
+      <div class="range-wrap">
+        <span>1950</span>
+        <input id="year-range" class="year-range" type="range" aria-label="选择年份" min="1950" max="2050" step="1" value="2023">
+        <span>2050</span>
+      </div>
+      <div class="current-year"><output id="control-year" for="year-range">2023</output>年</div>
+      <button id="settings-button" title="设置年份和播放区间" class="system-icon-button settings-trigger" type="button" aria-label="年份设置" aria-haspopup="dialog" aria-controls="year-settings">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+          <path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/>
         </svg>
       </button>
+    </div>
+    <div class="aging-stat">
+      <span>中国 65 岁及以上占比</span>
+      <strong id="old-share"></strong>
     </div>
   </header>
 
@@ -35,23 +50,33 @@
     <main class="dashboard" id="dashboard">
       <section class="visual-grid" aria-label="中国人口联动图表">
         <article class="panel panel-pyramid" data-chart-panel="pyramid">
-          <h2 id="pyramid-heading" class="chart-title">中国人口金字塔</h2>
+          <div class="chart-heading">
+            <h2 id="pyramid-heading" class="chart-title">中国人口金字塔</h2>
+          </div>
           <div id="chart-pyramid" class="chart-host chart-host-pyramid" role="region" aria-labelledby="pyramid-heading"></div>
         </article>
 
         <article class="panel panel-compare">
-          <h2 id="compare-heading" class="chart-title">五国老龄化趋势</h2>
+          <div class="chart-heading">
+            <h2 id="compare-heading" class="chart-title">五国老龄化趋势</h2>
+            <button type="button" id="clear-comparison" aria-label="取消国家对比" hidden></button>
+          </div>
           <div id="chart-compare" class="chart-host chart-host-compare" role="region" aria-labelledby="compare-heading"></div>
         </article>
 
         <div class="bottom-charts">
           <article class="panel panel-age" data-chart-panel="age-structure">
-            <h2 id="age-structure-heading" class="chart-title">中国人口年龄结构</h2>
+            <div class="chart-heading">
+              <h2 id="age-structure-heading" class="chart-title">中国人口年龄结构</h2>
+            </div>
             <div id="chart-age-structure" class="chart-host chart-host-age" role="region" aria-labelledby="age-structure-heading"></div>
           </article>
 
           <article class="panel panel-trend">
-            <h2 id="trend-heading" class="chart-title">出生、死亡与自然增长趋势</h2>
+            <div class="chart-heading">
+              <h2 id="trend-heading" class="chart-title">出生、死亡与自然增长趋势</h2>
+              <button type="button" id="clear-brush" aria-label="清除框选区间" hidden></button>
+            </div>
             <div id="chart-trend" class="chart-host chart-host-trend" role="region" aria-labelledby="trend-heading"></div>
           </article>
         </div>
@@ -60,28 +85,58 @@
   </div>
 
   <dialog id="year-settings" class="year-settings" aria-labelledby="year-settings-heading">
-    <form id="year-settings-form" method="dialog">
-      <h2 id="year-settings-heading">年份设置</h2>
-      <label>
-        当前显示年份
-        <input type="number" name="year" min="1950" max="2050" step="1" required autofocus>
-      </label>
-      <fieldset>
-        <legend>播放区间</legend>
-        <div class="settings-year-range">
-          <label>
-            起始年份
-            <input type="number" name="start" min="1950" max="2050" step="1" required>
-          </label>
-          <label>
-            终止年份
-            <input type="number" name="end" min="1950" max="2050" step="1" required>
-          </label>
+    <form id="year-settings-form" method="dialog" novalidate>
+      <div class="settings-heading">
+        <h2 id="year-settings-heading">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+            <rect x="3" y="5" width="18" height="16" rx="3"/>
+            <path d="M7.5 3v4m9-4v4M3 10h18M8 14h1m3 0h1m3 0h.1M8 17.5h1m3 0h1"/>
+          </svg>
+          年份设置
+        </h2>
+        <button type="button" id="settings-close" aria-label="关闭年份设置">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+
+      <div class="settings-current">
+        <div class="settings-row">
+          <label for="settings-year">当前显示年份</label>
+          <div class="year-stepper">
+            <button type="button" id="settings-prev" aria-label="上一年">
+              <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M4 10h12"/></svg>
+            </button>
+            <input id="settings-year" name="year" type="number" required autofocus aria-describedby="year-error">
+            <button type="button" id="settings-next" aria-label="下一年">
+              <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M4 10h12M10 4v12"/></svg>
+            </button>
+          </div>
         </div>
+        <input id="settings-slider" type="range" aria-label="拖动选择显示年份">
+        <div class="settings-ticks" aria-hidden="true"></div>
+        <p id="year-error" class="settings-error" role="alert" hidden></p>
+      </div>
+
+      <fieldset>
+        <legend class="sr-only">播放区间</legend>
+        <div class="settings-row">
+          <span aria-hidden="true">播放区间</span>
+          <button id="settings-full" type="button">
+            <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><path d="M3 4v4h4M3.5 8a7 7 0 1 1 .5 5"/></svg>
+            恢复全时段
+          </button>
+        </div>
+        <div class="settings-year-range">
+          <label>起始<input type="number" name="start" required aria-describedby="range-error">年</label>
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M3 12h17m-6-6 6 6-6 6"/></svg>
+          <label>终止<input type="number" name="end" required aria-describedby="range-error">年</label>
+        </div>
+        <p id="range-error" class="settings-error" role="alert" hidden></p>
       </fieldset>
+
       <div class="settings-actions">
         <button id="settings-cancel" type="button">取消</button>
-        <button class="settings-apply" type="submit">应用</button>
+        <button class="settings-apply" type="submit">应用设置</button>
       </div>
     </form>
   </dialog>
@@ -90,6 +145,7 @@
   <script src="vendor/d3.v7.9.0.js"></script>
   <script src="data/population.js"></script>
   <script src="src/data.js"></script>
+  <script src="src/chart-theme.js"></script>
   <script src="src/chart-tooltip.js"></script>
   <script src="src/chart-pyramid.js"></script>
   <script src="src/chart-age-structure.js"></script>

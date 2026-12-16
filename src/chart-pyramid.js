@@ -4,19 +4,16 @@
   const Viz = window.Viz = window.Viz || {};
   Viz.charts = Viz.charts || {};
   const countries = { CHN: '中国', JPN: '日本', KOR: '韩国', USA: '美国', IND: '印度' };
-  const bands = [
-    { label: '0–14 岁', color: '#3478bd', max: 2 },
-    { label: '15–64 岁', color: '#178270', max: 12 },
-    { label: '65 岁及以上', color: '#c36b28', max: 20 }
-  ];
+  const { ages: bands, countries: countryColors, move } = Viz.chartTheme;
   const ink = '#243b39';
-  const comparisonColor = '#863d67';
   const count = d3.format(',');
   const pct = d3.format('.1%');
   const sharePct = d3.format('.2%');
   const colorFor = index => bands.find(band => index <= band.max).color;
   let ctx, host, svg, plot, tooltip, state, ageGroups, sexMax, shareMax;
   let primaryCurveCountry = 'CHN';
+  let heatData, heatYears, heatLayer, heatCursor;
+  const heatColors = ['#f3f7f7', '#c9e2de', '#75b9b0', '#268783', '#044d54'];
 
   function init(hostEl, context) {
     host = hostEl;
@@ -38,6 +35,17 @@
         }
       }
     }
+    const first = ctx.yearRange?.min ?? years[0];
+    const last = ctx.yearRange?.max ?? years[1];
+    heatYears = d3.range(first, last + 1);
+    heatData = heatYears.flatMap(year => {
+      const { male, female } = ctx.data.pyramid(year, 'CHN');
+      const total = ctx.data.total(year, 'CHN');
+      return ageGroups.map((age, i) => ({
+        age, year, value: male[i] + female[i], share: (male[i] + female[i]) / total
+      }));
+    });
+
     host.replaceChildren();
     const root = d3.select(host).append('div').attr('class', 'py-root')
       .style('position', 'relative').style('width', '100%').style('height', '100%');
@@ -47,7 +55,12 @@
     defs.append('linearGradient').attr('id', 'py-age-fill')
       .attr('gradientUnits', 'userSpaceOnUse').attr('x1', 0).attr('x2', 0);
     defs.append('clipPath').attr('id', 'py-age-area').append('path');
+    defs.append('linearGradient').attr('id', 'py-heat-scale')
+      .selectAll('stop').data(heatColors).join('stop')
+      .attr('offset', (_, i) => i / (heatColors.length - 1)).attr('stop-color', d => d);
     plot = svg.append('g').attr('class', 'py-plot');
+    heatLayer = plot.append('g').attr('class', 'py-heat');
+    heatCursor = null;
     for (const layer of ['guides', 'fills', 'focus', 'bars', 'lines', 'labels', 'axes', 'hit', 'countries']) {
       plot.append('g').attr('class', `py-${layer}`);
     }
@@ -57,39 +70,36 @@
 
   function render(nextState) {
     if (nextState.compareCountry !== state?.compareCountry) primaryCurveCountry = 'CHN';
+    const animate = !!state && nextState.year !== state.year && nextState.compareCountry === state.compareCountry;
     state = nextState;
+    const comparing = !!state.compareCountry;
     const box = host.getBoundingClientRect();
     const style = window.getComputedStyle(host);
     const width = box.width || parseFloat(style.width) || 760;
     const height = box.height || parseFloat(style.height) || 560;
-    const compact = width < 600;
-    const narrow = width < 360;
-    const short = height < 330;
-    const start = 15;
-    const top = short ? 28 : 32;
-    const bottom = height - (short ? 38 : 45);
-    const divider = Math.round(width * 0.57);
-    const gutter = narrow ? 32 : 43;
-    const half = (divider - start - gutter - (narrow ? 13 : 25)) / 2;
-    const leftZero = start + half;
-    const rightZero = leftZero + gutter;
-    const axisEnd = rightZero + half;
-    const lineZero = divider + 1;
-    const lineEnd = width - 44;
+    const compact = width < 680;
+    const start = 17;
+    const top = 32;
+    const bottom = height - 34;
+    const axisEnd = Math.round(width * (comparing ? .47 : .40)) - 10;
+    const leftZero = (start + axisEnd) / 2 - 2;
+    const rightZero = leftZero + 4;
+    const lineZero = axisEnd + (compact ? 58 : 68);
+    const lineEnd = width - (comparing ? 44 : 17);
     const scaleMen = d3.scaleLinear().domain([0, sexMax]).nice().range([leftZero, start]);
     const scaleWomen = scaleMen.copy().range([rightZero, axisEnd]);
     const shareTicks = compact ? 3 : 5;
     const scaleShare = d3.scaleLinear().domain([0, shareMax]).nice(5).range([lineZero, lineEnd]);
     const y = d3.scaleBand().domain(ageGroups).range([bottom, top]).padding(0.15);
     const center = age => y(age) + y.bandwidth() / 2;
-    const ageFontSize = Math.min(narrow ? 9 : 10, Math.max(7, y.step() - 1));
+    const ageFontSize = Math.min(14, Math.max(10, Math.floor(y.step() - 1)));
     const projection = ctx.data.isProjection(state.year);
     const countryCodes = state.compareCountry ? ['CHN', state.compareCountry] : ['CHN'];
     const series = countryCodes.map(code => {
       const { male, female } = ctx.data.pyramid(state.year, code);
       const total = ctx.data.total(state.year, code);
       return {
-        code, total, color: code === primaryCurveCountry ? ink : comparisonColor,
+        code, total, color: countryColors[code],
         rows: ageGroups.map((age, index) => {
           const people = male[index] + female[index];
           return { age, index, male: male[index], female: female[index], people, share: people / total };
@@ -113,116 +123,82 @@
     const onPyramid = Boolean(activeRow);
 
     svg.attr('width', width).attr('height', height)
-      .attr('aria-label', `${state.year} 年中国人口金字塔与各国年龄组人口占比`);
+      .attr('aria-label', `${state.year} 年中国人口金字塔与${comparing ? '各国年龄组人口占比' : '历年年龄组占比热力图'}`);
     const labels = svg.select('.py-column-labels');
     labels.selectAll('.py-column-label').data([
       { x: (start + leftZero) / 2, text: '男', anchor: 'middle' },
       { x: (rightZero + axisEnd) / 2, text: '女', anchor: 'middle' },
-      { x: lineZero, text: '年龄组人口占比', anchor: 'start' }
-    ]).join('text').attr('class', 'py-column-label').attr('x', d => d.x).attr('y', 21).attr('fill', ink)
-      .attr('text-anchor', d => d.anchor).attr('font-size', 11).text(d => d.text);
+      { x: (leftZero + rightZero) / 2, text: '（万人）', anchor: 'middle' },
+      { x: (axisEnd + lineZero) / 2, text: '年龄', anchor: 'middle' },
+      { x: lineZero, text: comparing ? '两国年龄组人口占比' : '各年龄组占全国人口比例', anchor: 'start' }
+    ]).join('text').attr('class', 'py-column-label').attr('x', d => d.x).attr('y', 19).attr('fill', '#50666e')
+      .attr('text-anchor', d => d.anchor).attr('font-size', 12).text(d => d.text);
     const badge = labels.selectAll('.py-projection-badge').data(projection ? [state.year] : []).join('g')
-      .attr('class', 'py-projection-badge').attr('transform', `translate(${lineEnd + 4},8)`);
-    badge.selectAll('rect').data(d => [d]).join('rect')
-      .attr('width', 35).attr('height', 18).attr('rx', 4).attr('fill', '#f6e6d7');
-    badge.selectAll('text').data(d => [d]).join('text')
-      .attr('x', 17.5).attr('y', 12.5).attr('text-anchor', 'middle')
-      .attr('font-size', 10).attr('fill', '#78471e').text('预测');
+      .attr('class', 'py-projection-badge').attr('transform', 'translate(0,5)');
+    badge.selectAll('text').data([null]).join('text')
+      .attr('y', 14).attr('font-size', 12).attr('fill', '#995126').text('预测');
 
     const guides = plot.select('.py-guides');
-    const tickCount = compact ? 2 : 4;
     const showTenThousands = value => count(value / 10_000);
     const showShare = d3.format('.0%');
     guides.selectAll('line.py-grid').data([
-      ...scaleMen.ticks(tickCount).map(scaleMen), ...scaleWomen.ticks(tickCount).map(scaleWomen),
-      ...scaleShare.ticks(shareTicks).map(scaleShare)
+      ...[scaleMen, scaleWomen].flatMap(scale => [0, .5, 1].map(ratio => scale(scale.domain()[1] * ratio))),
+      ...(comparing ? scaleShare.ticks(shareTicks).map(scaleShare) : [])
     ]).join('line').attr('class', 'py-grid').attr('x1', d => d).attr('x2', d => d)
       .attr('y1', top - 4).attr('y2', bottom).attr('stroke', '#e5ece7');
-    guides.selectAll('line.py-zero').data([leftZero, rightZero, lineZero]).join('line')
+    guides.selectAll('line.py-zero').data(comparing ? [leftZero, rightZero, lineZero] : [leftZero, rightZero]).join('line')
       .attr('class', 'py-zero').attr('x1', d => d).attr('x2', d => d)
       .attr('y1', top - 4).attr('y2', bottom).attr('stroke', '#9aacaa');
 
     plot.select('.py-focus').selectAll('rect').data(active ? [active] : []).join('rect')
       .attr('x', onPyramid ? start : lineZero)
-      .attr('width', onPyramid ? axisEnd - start : lineEnd - lineZero)
+      .attr('width', onPyramid ? (comparing ? axisEnd : lineEnd) - start : lineEnd - lineZero)
       .attr('y', d => d.top).attr('height', d => d.bottom - d.top)
       .attr('clip-path', onPyramid ? null : 'url(#py-age-area)')
       .attr('fill', '#183b37').attr('opacity', 0.07);
     const bars = plot.select('.py-bars');
     for (const [sex, scale, zero] of [['male', scaleMen, leftZero], ['female', scaleWomen, rightZero]]) {
       const left = sex === 'male';
-      bars.selectAll(`.py-bar-${sex}`).data(rows, d => d.age).join('rect')
+      const marks = bars.selectAll(`.py-bar-${sex}`).data(rows, d => d.age).join('rect')
         .attr('class', `py-bar py-bar-${sex}`).attr('data-age', d => d.age).attr('data-value', d => d[sex])
-        .attr('x', d => left ? scale(d[sex]) : zero).attr('y', d => y(d.age))
-        .attr('width', d => Math.abs(scale(d[sex]) - zero)).attr('height', y.bandwidth())
-        .attr('fill', d => colorFor(d.index)).attr('fill-opacity', projection ? 0.56 : 0.88)
+        .attr('y', d => y(d.age)).attr('height', y.bandwidth())
+        .attr('fill', d => colorFor(d.index)).attr('fill-opacity', projection ? 0.83 : 1)
         .attr('stroke', d => d.age === activeRow?.id ? ink : 'none')
         .attr('stroke-width', d => d.age === activeRow?.id ? 1.3 : 0);
+      move(marks, state, animate).attr('x', d => left ? scale(d[sex]) : zero)
+        .attr('width', d => Math.abs(scale(d[sex]) - zero));
     }
-    const shareX = row => scaleShare(row.share);
-    const ageY = row => center(row.age);
-    const curve = d3.line().x(shareX).y(ageY).curve(d3.curveMonotoneY);
-    const curveToAxes = values => {
-      const path = curve(values);
-      const firstSegment = path.indexOf('C');
-      const [x, y] = path.slice(1, firstSegment).split(',').map(Number);
-      const [controlX, controlY] = path.slice(firstSegment + 1).split(',', 2).map(Number);
-      // 用原曲线的起始切线接入延伸段，让曲线逐渐转向横轴。
-      const rise = (bottom - y) / 3;
-      const run = (controlX - x) / (controlY - y) * rise;
-      const axisX = Math.max(lineZero, Math.min(lineEnd, x + 1.5 * run));
-      const extension = d3.pathRound(3);
-      extension.moveTo(axisX, bottom);
-      extension.bezierCurveTo(axisX, bottom - rise, x + run, y + rise, x, y);
 
-      const [, , lastControlX, lastControlY, endX, endY] = path.slice(path.lastIndexOf('C') + 1).split(',').map(Number);
-      const dx = endX - lastControlX;
-      const dy = endY - lastControlY;
-      const upperRise = (endY - top) / 3;
-      const outerX = dx < 0 ? lineZero : lineEnd;
-      const maxTangentScale = dx === 0 ? Infinity : (outerX - endX) / dx;
-      // 沿原曲线的末端切线延伸，在接近 0% 轴时转为竖直方向。
-      const tangentScale = Math.min(upperRise / -dy, maxTangentScale);
-      const upperCurve = `C${endX + dx * tangentScale},${endY + dy * tangentScale},${lineZero},${top + upperRise},${lineZero},${top}`;
-      return extension.toString() + path.slice(firstSegment) + upperCurve;
-    };
-    const curves = shareSeries.map(item => ({ ...item, path: curveToAxes(item.rows) }));
-    const silhouette = `${curves[0].path}V${bottom}Z`;
-    // 相邻年龄段在同一高度换色，悬停区域使用同一组边界。
-    const stops = shareRegions.flatMap(region => [region.bottom, region.top]
-      .map(edge => ({ offset: (edge - top) / (bottom - top), color: region.color }))).reverse();
-    svg.select('#py-age-fill').attr('y1', top).attr('y2', bottom)
-      .selectAll('stop').data(stops).join('stop').attr('offset', d => d.offset).attr('stop-color', d => d.color);
-    svg.select('#py-age-area path').attr('d', silhouette);
-    plot.select('.py-fills').selectAll('path').data([silhouette]).join('path')
-      .attr('data-country', primaryCurveCountry)
-      .attr('d', d => d).attr('fill', 'url(#py-age-fill)').attr('fill-opacity', 0.28);
-    plot.select('.py-lines').selectAll('path').data(curves, d => d.code).join('path')
-      .attr('class', d => `py-total-line ${d.code === 'CHN' ? 'py-china-line' : 'py-compare-line'}`)
-      .attr('data-country', d => d.code).attr('fill', 'none').attr('stroke', d => d.color)
-      .attr('stroke-width', 2).attr('stroke-dasharray', d => d.code === primaryCurveCountry ? null : '5 4')
-      .attr('d', d => d.path);
-    drawCountryLabels(series, scaleShare, center);
+    const curves = comparing ? drawProfiles(shareSeries, shareRegions, scaleShare, center, top, bottom,
+      lineZero, lineEnd, animate) : [];
+    if (comparing) {
+      heatLayer.selectAll('*').remove();
+      heatCursor = null;
+      drawCountryLabels(series, scaleShare, center);
+    } else {
+      for (const layer of ['fills', 'lines', 'countries']) plot.select('.py-' + layer).selectAll('*').remove();
+      drawHeatmap(lineZero, lineEnd, top, bottom, center, y.step(), animate);
+    }
+    plot.select('.py-labels').selectAll('line').data([bandEdges[2]]).join('line')
+      .attr('x1', 0).attr('x2', lineEnd).attr('y1', d => d).attr('y2', d => d)
+      .attr('stroke', bands[2].color).attr('stroke-width', 1.5).attr('pointer-events', 'none');
     plot.select('.py-labels').selectAll('text').data(rows, d => d.age).join('text')
-      .attr('x', (leftZero + rightZero) / 2).attr('y', d => center(d.age))
+      .attr('x', (axisEnd + lineZero) / 2).attr('y', d => center(d.age))
       .attr('text-anchor', 'middle').attr('dominant-baseline', 'middle').attr('font-size', ageFontSize)
-      .attr('fill', ink).attr('font-weight', d => d.age === activeRow?.id ? 700 : 400).text(d => d.age);
+      .attr('fill', d => d.index >= 13 ? '#ac4717' : ink)
+      .attr('font-weight', d => d.age === activeRow?.id || d.index === 13 ? 700 : 400).text(d => d.age.replace('-', '–'));
     const axes = plot.select('.py-axes');
-    axes.selectChildren('g').data([scaleMen, scaleWomen, scaleShare]).join('g')
+    axes.selectChildren('g').data(comparing ? [scaleMen, scaleWomen, scaleShare] : [scaleMen, scaleWomen]).join('g')
       .attr('transform', `translate(0,${bottom})`).each(function (scale, index) {
+        const ticks = index === 2 ? scale.ticks(shareTicks) :
+          d3.range(index === 1 ? 1 : 0, 3).map(i => i * scale.domain()[1] / 2);
         d3.select(this).call(d3.axisBottom(scale)
-          .ticks(index === 2 ? shareTicks : tickCount)
-          .tickFormat(index === 2 ? showShare : showTenThousands).tickSizeOuter(0))
-          .attr('color', '#506762').attr('font-family', 'inherit').attr('font-size', narrow ? 8 : 10);
+          .tickValues(ticks).tickFormat(index === 2 ? showShare : showTenThousands)
+          .tickSize(0).tickPadding(10)).attr('color', '#506762').attr('font-family', 'inherit').attr('font-size', 12);
       });
-    axes.selectAll('.py-axis-unit').data([axisEnd]).join('text').attr('class', 'py-axis-unit')
-      .attr('x', d => d).attr('y', bottom + 31).attr('text-anchor', 'end')
-      .attr('fill', '#506762').attr('font-size', 10).text('（万人）');
 
-    const sides = [
-      { side: 'pyramid', from: start, to: lineZero, regions: pyramidRegions },
-      { side: 'share', from: lineZero, to: lineEnd, regions: shareRegions }
-    ];
+    const sides = [{ side: 'pyramid', from: 0, to: lineZero, regions: pyramidRegions }];
+    if (comparing) sides.push({ side: 'share', from: lineZero, to: lineEnd, regions: shareRegions });
     const hitLayer = plot.select('.py-hit').on('pointerleave', () => ctx.emit('hoverAge', null));
     hitLayer.selectChildren('g').data(sides, d => d.side).join('g').attr('data-side', d => d.side)
       .attr('clip-path', d => d.side === 'share' ? 'url(#py-age-area)' : null)
@@ -259,6 +235,131 @@
     }
     const title = `${state.year} 年 · ${active.label}${projection ? ' · 预测' : ''}`;
     tooltip.show(title, active.details, onPyramid ? axisEnd : lineZero, (active.top + active.bottom) / 2);
+  }
+
+  // 热力图只在尺寸或显示模式改变时重建，播放时只移动选年线。
+  function drawHeatmap(left, right, top, bottom, center, step, animate) {
+    const cellWidth = (right - left) / heatYears.length;
+    const x = year => left + (year - heatYears[0] + .5) * cellWidth;
+    const bounds = [left, right, top, bottom].join(',');
+    if (heatCursor && heatLayer.attr('data-bounds') === bounds) {
+      move(heatCursor, state, animate).attr('transform', `translate(${x(state.year)},0)`);
+      return;
+    }
+
+    heatLayer.attr('data-bounds', bounds).selectAll('*').remove();
+    const forecast = ctx.data.meta().projectionFrom;
+    const limit = Math.ceil(d3.max(heatData, d => d.share) * 100) / 100;
+    const color = d3.scaleLinear().domain(d3.range(heatColors.length).map(i => i * limit / (heatColors.length - 1)))
+      .range(heatColors);
+    const y0 = center(ageGroups.at(-1)) - step / 2;
+    const y1 = center(ageGroups[0]) + step / 2;
+    const cells = heatLayer.append('g').attr('shape-rendering', 'crispEdges');
+    cells.selectAll('rect').data(heatData).join('rect').attr('class', 'py-cell')
+      .attr('x', d => x(d.year) - cellWidth / 2).attr('width', cellWidth)
+      .attr('y', d => center(d.age) - step / 2 + .5).attr('height', step - 1)
+      .attr('fill', d => color(d.share));
+
+    const keyWidth = Math.min(92, (right - left) * .17);
+    const legend = heatLayer.append('g').attr('font-size', 12).attr('fill', '#50666e');
+    legend.append('rect').attr('x', right - keyWidth - 31).attr('y', 9).attr('width', keyWidth)
+      .attr('height', 10).attr('fill', 'url(#py-heat-scale)');
+    legend.append('text').attr('x', right - keyWidth - 37).attr('y', 19).attr('text-anchor', 'end').text('0%');
+    legend.append('text').attr('x', right).attr('y', 19).attr('text-anchor', 'end').text(d3.format('.0%')(limit));
+
+    const split = x(forecast) - cellWidth / 2;
+    heatLayer.append('line').attr('class', 'projection-divider')
+      .attr('x1', split).attr('x2', split).attr('y1', y0).attr('y2', y1);
+    const times = [heatYears[0], 1975, 2000, forecast, heatYears.at(-1)];
+    heatLayer.append('g').attr('class', 'py-heat-axis').selectAll('text').data(times).join('text')
+      .attr('x', x).attr('y', bottom + 20).attr('text-anchor', 'middle')
+      .attr('font-size', 12).attr('fill', t => t === forecast ? '#8e5a30' : '#50666e')
+      .text(t => t === forecast ? t + ' 起预测' : t);
+
+    heatCursor = heatLayer.append('g').attr('class', 'py-heat-year')
+      .attr('transform', `translate(${x(state.year)},0)`);
+    for (const [stroke, width] of [['white', 3.5], [ink, 1.5]]) {
+      heatCursor.append('line').attr('y1', y0).attr('y2', y1).attr('stroke', stroke).attr('stroke-width', width);
+    }
+    heatCursor.append('path').attr('d', `M-5,${y0 - 6}h10l-5,7Z`).attr('fill', ink);
+
+    const rowGuide = heatLayer.append('rect').attr('width', right).attr('height', step)
+      .attr('visibility', 'hidden').attr('fill', ink).attr('opacity', .12);
+    const dot = heatLayer.append('circle').attr('visibility', 'hidden')
+      .attr('r', 4).attr('fill', 'white').attr('stroke', ink).attr('stroke-width', 1.6);
+    const columnAt = px => Math.max(0, Math.min(heatYears.length - 1, Math.floor((px - left) / cellWidth)));
+    heatLayer.append('rect').attr('class', 'py-heat-hit').attr('x', left).attr('y', y0)
+      .attr('width', right - left).attr('height', y1 - y0).attr('fill', 'transparent')
+      .style('cursor', 'crosshair')
+      .on('pointermove', event => {
+        const [px, py] = d3.pointer(event, svg.node());
+        const row = Math.max(0, Math.min(ageGroups.length - 1, Math.floor((y1 - py) / step)));
+        const cell = heatData[columnAt(px) * ageGroups.length + row];
+        rowGuide.attr('visibility', 'visible').attr('y', center(cell.age) - step / 2);
+        dot.attr('visibility', 'visible').attr('cx', x(cell.year)).attr('cy', center(cell.age));
+        tooltip.show(`${cell.year} 年 · ${cell.age} 岁${cell.year >= forecast ? ' · 预测' : ''}`, [
+          { label: '全国占比', value: sharePct(cell.share) },
+          { label: '年龄组人口', value: count(cell.value) + ' 人' }
+        ], px, py);
+      })
+      .on('pointerleave', () => {
+        rowGuide.attr('visibility', 'hidden');
+        dot.attr('visibility', 'hidden');
+        tooltip.hide();
+      })
+      .on('click', event => {
+        const year = heatYears[columnAt(d3.pointer(event, svg.node())[0])];
+        Viz.controls?.pause();
+        ctx.emit('year', year);
+      });
+  }
+
+  function drawProfiles(shareSeries, shareRegions, scaleShare, center, top, bottom, lineZero, lineEnd, animate) {
+    const shareX = row => scaleShare(row.share);
+    const ageY = row => center(row.age);
+    const curve = d3.line().x(shareX).y(ageY).curve(d3.curveMonotoneY);
+    const curveToAxes = values => {
+      const path = curve(values);
+      const firstSegment = path.indexOf('C');
+      const [x, y] = path.slice(1, firstSegment).split(',').map(Number);
+      const [controlX, controlY] = path.slice(firstSegment + 1).split(',', 2).map(Number);
+      // 用原曲线的起始切线接入延伸段，让曲线逐渐转向横轴。
+      const rise = (bottom - y) / 3;
+      const run = (controlX - x) / (controlY - y) * rise;
+      const axisX = Math.max(lineZero, Math.min(lineEnd, x + 1.5 * run));
+      const extension = d3.pathRound(3);
+      extension.moveTo(axisX, bottom);
+      extension.bezierCurveTo(axisX, bottom - rise, x + run, y + rise, x, y);
+
+      const [, , lastControlX, lastControlY, endX, endY] = path.slice(path.lastIndexOf('C') + 1).split(',').map(Number);
+      const dx = endX - lastControlX;
+      const dy = endY - lastControlY;
+      const upperRise = (endY - top) / 3;
+      const outerX = dx < 0 ? lineZero : lineEnd;
+      const maxTangentScale = dx === 0 ? Infinity : (outerX - endX) / dx;
+      // 沿原曲线的末端切线延伸，在接近 0% 轴时转为竖直方向。
+      const tangentScale = Math.min(upperRise / -dy, maxTangentScale);
+      const upperCurve = `C${endX + dx * tangentScale},${endY + dy * tangentScale},${lineZero},${top + upperRise},${lineZero},${top}`;
+      return extension.toString() + path.slice(firstSegment) + upperCurve;
+    };
+    const curves = shareSeries.map(item => ({ ...item, path: curveToAxes(item.rows) }));
+    const silhouette = `${curves[0].path}V${bottom}Z`;
+    // 相邻年龄段在同一高度换色，悬停区域使用同一组边界。
+    const stops = shareRegions.flatMap(region => [region.bottom, region.top]
+      .map(edge => ({ offset: (edge - top) / (bottom - top), color: region.color }))).reverse();
+    svg.select('#py-age-fill').attr('y1', top).attr('y2', bottom)
+      .selectAll('stop').data(stops).join('stop').attr('offset', d => d.offset).attr('stop-color', d => d.color);
+    svg.select('#py-age-area path').attr('d', silhouette);
+    const fill = plot.select('.py-fills').selectAll('path').data([silhouette]).join('path')
+      .attr('data-country', primaryCurveCountry)
+      .attr('fill', 'url(#py-age-fill)').attr('fill-opacity', 0.28);
+    move(fill, state, animate).attr('d', d => d);
+    const lines = plot.select('.py-lines').selectAll('path').data(curves, d => d.code).join('path')
+      .attr('class', d => `py-total-line ${d.code === 'CHN' ? 'py-china-line' : 'py-compare-line'}`)
+      .attr('data-country', d => d.code).attr('fill', 'none').attr('stroke', d => d.color)
+      .attr('stroke-width', 2).attr('stroke-dasharray', d => d.code === primaryCurveCountry ? null : '5 4');
+    move(lines, state, animate).attr('d', d => d.path);
+    return curves;
   }
 
   function xAtHeight(path, height) {
@@ -323,7 +424,7 @@
       .attr('y1', d => d.y).attr('y2', d => d.textY).attr('stroke', d => d.color);
     tags.selectAll('text').data(d => [d]).join('text').attr('class', 'py-country-label')
       .attr('x', d => d.x + 9).attr('y', d => d.textY).attr('dominant-baseline', 'central')
-      .attr('font-size', 11).attr('font-weight', 700).attr('fill', d => d.color)
+      .attr('font-size', 13).attr('font-weight', 700).attr('fill', d => d.color)
       .attr('stroke', '#fff').attr('stroke-width', 3).attr('paint-order', 'stroke').text(d => countries[d.code]);
   }
 

@@ -3,11 +3,7 @@
 
   const Viz = window.Viz = window.Viz || {};
   Viz.charts = Viz.charts || {};
-  const bands = [
-    { key: 'age0to14', label: '0–14 岁', color: '#3478bd' },
-    { key: 'age15to64', label: '15–64 岁', color: '#178270' },
-    { key: 'age65plus', label: '65 岁及以上', color: '#c36b28' }
-  ];
+  const { ages: bands, move } = Viz.chartTheme;
   const ink = '#243b39';
   const keys = bands.map(band => band.key);
   const count = d3.format(',');
@@ -46,7 +42,14 @@
     for (const layer of ['grid', 'areas', 'year-axis', 'boundary']) {
       svg.append('g').attr('class', `age-${layer}`);
     }
-    active = svg.append('line').attr('class', 'age-year-line').attr('stroke', ink).attr('stroke-width', 2);
+    active = svg.append('g').attr('class', 'age-year');
+    active.append('line').attr('class', 'age-year-line chart-year-line').attr('stroke', ink);
+    active.append('path').attr('fill', ink);
+    active.append('text').attr('fill', ink).attr('font-size', 13).attr('font-weight', 600);
+    const labels = svg.append('g').attr('class', 'age-labels')
+      .selectAll('g').data(bands).join('g').attr('class', 'age-label');
+    labels.append('text').attr('text-anchor', 'middle').attr('dy', '.35em')
+      .attr('font-size', 12).attr('font-weight', 600);
     focus = svg.append('line').attr('class', 'age-hover-line').attr('stroke', ink)
       .attr('stroke-dasharray', '2 3').attr('visibility', 'hidden');
     overlay = svg.append('rect').attr('class', 'age-hit').attr('fill', 'transparent')
@@ -100,7 +103,7 @@
   function layout(nextWidth, nextHeight) {
     width = nextWidth;
     height = nextHeight;
-    margin = { top: 33, right: 30, bottom: 38, left: 51 };
+    margin = { top: 33, right: 18, bottom: 34, left: 43 };
     const baseline = height - margin.bottom;
     const right = width - margin.right;
     x = d3.scaleLinear().domain([years[0], years.at(-1)]).range([margin.left, right]);
@@ -113,20 +116,21 @@
     svg.selectAll('linearGradient').attr('x1', margin.left).attr('x2', right)
       .attr('y1', 0).attr('y2', 0)
       .selectAll('stop').data(band => [
-        { offset: 0, opacity: 0.87, color: band.color },
-        { offset: split, opacity: 0.87, color: band.color },
-        { offset: split, opacity: 0.48, color: band.color },
-        { offset: 1, opacity: 0.48, color: band.color }
+        { offset: 0, opacity: 1, color: band.color },
+        { offset: split, opacity: 1, color: band.color },
+        { offset: split, opacity: 0.6, color: band.color },
+        { offset: 1, opacity: 0.6, color: band.color }
       ]).join('stop').attr('offset', d => d.offset).attr('stop-opacity', d => d.opacity)
       .attr('stop-color', d => d.color);
     svg.select('.age-grid').attr('transform', `translate(${margin.left},0)`)
-      .call(d3.axisLeft(y).ticks(5).tickFormat(d3.format('.0%')).tickSizeInner(margin.left - right).tickSizeOuter(0))
+      .call(d3.axisLeft(y).ticks(5).tickFormat(d3.format('.0%')).tickSize(0).tickPadding(6))
       .attr('color', '#57706a').attr('font-family', 'inherit').attr('font-size', 11)
-      .call(group => group.selectAll('.tick line').attr('stroke', '#e5ece7'));
+      .call(group => group.select('.domain').remove());
     const ticks = width < 440 ? [1950, 1980, 2010, 2050, 2100] : [1950, 1975, 2000, 2025, 2050, 2075, 2100];
     const yearTicks = [...ticks.filter(year => year >= years[0] && year < years.at(-1)), years.at(-1)];
     svg.select('.age-year-axis').attr('transform', `translate(0,${baseline})`)
-      .call(d3.axisBottom(x).tickValues(yearTicks).tickFormat(d3.format('d')).tickSizeOuter(0))
+      .call(d3.axisBottom(x).tickValues(yearTicks).tickFormat(d3.format('d')).tickSize(0).tickPadding(10))
+      .call(group => group.select('.domain').remove())
       .attr('color', '#57706a').attr('font-family', 'inherit').attr('font-size', 11);
     svg.select('.age-areas').selectAll('path').data(layers, d => d.key).join('path')
       .attr('class', d => `age-layer age-${d.key}`)
@@ -134,25 +138,63 @@
     const marker = svg.select('.age-boundary');
     marker.selectAll('line').data([boundary]).join('line')
       .attr('x1', d => d).attr('x2', d => d).attr('y1', margin.top - 6).attr('y2', baseline)
-      .attr('stroke', '#655549').attr('stroke-dasharray', '4 4');
-    marker.selectAll('text').data([boundary]).join('text').attr('x', d => d + 5).attr('y', margin.top - 10)
-      .attr('fill', '#655549').attr('font-size', 11).text(`${projectionFrom} 起预测`);
+      .attr('class', 'projection-divider').attr('stroke', '#8e5a30').attr('stroke-dasharray', '4 4');
 
-    active.attr('y1', margin.top).attr('y2', baseline);
+    active.select('line').attr('y1', margin.top).attr('y2', baseline);
+    active.select('path').attr('d', `M-5,${margin.top - 6}h10l-5,7Z`);
+    active.select('text').attr('y', margin.top - 14);
     focus.attr('y1', margin.top).attr('y2', baseline);
     overlay.attr('x', margin.left).attr('y', margin.top)
       .attr('width', right - margin.left).attr('height', baseline - margin.top);
     hideHover();
   }
 
+  function positionLabels(animate) {
+    const index = state.year - years[0];
+    const px = x(state.year);
+    const fontSize = width >= 510 ? 14 : 12;
+    const labelWidth = fontSize * 8;
+    const rightSide = px < margin.left + labelWidth + 14;
+    const dx = (rightSide ? 1 : -1) * (labelWidth / 2 + 8);
+    active.select('text').text(state.year + ' 年')
+      .attr('text-anchor', px < margin.left + 28 ? 'start' : px > width - 50 ? 'end' : 'middle');
+
+    svg.selectAll('.age-label').each(function (band, i) {
+      const group = d3.select(this);
+      const [a, b] = layers[i][index];
+      // 在文字覆盖的整个年份区间内，寻找完全落入色带的公共高度。
+      const lo = Math.max(years[0], Math.floor(x.invert(px + dx - labelWidth / 2)));
+      const hi = Math.min(years.at(-1), Math.ceil(x.invert(px + dx + labelWidth / 2)));
+      const across = layers[i].slice(lo - years[0], hi - years[0] + 1);
+      const top = d3.max(across, pair => y(pair[1]));
+      const bottom = d3.min(across, pair => y(pair[0]));
+      const outside = i === 2 && bottom - top < fontSize + 2;
+      const size = outside ? fontSize : Math.min(fontSize, Math.max(11, Math.floor(bottom - top - 1)));
+      const pad = Math.min((bottom - top) / 2, size / 2 + 2);
+      const py = outside ? margin.top - 18 : Math.max(top + pad, Math.min(bottom - pad, y((a + b) / 2)));
+      const labelX = outside
+        ? Math.min(width - labelWidth / 2 - 2, Math.max(labelWidth / 2 + 2, px + dx + (rightSide ? 43 : -43)))
+        : px + dx;
+      const darkText = i === 1 || labelX >= x(projectionFrom);
+      group.select('text').attr('font-size', size)
+        .attr('fill', outside ? '#aa4617' : darkText ? '#162f36' : '#fff')
+        .text((i === 2 ? '≥65 岁' : band.label) + '  ' + pct(rows[index][band.key]));
+      move(group, state, animate).attr('transform', `translate(${labelX},${py})`);
+    });
+  }
+
   function render(nextState) {
+    const changed = nextState.year !== state?.year;
     state = nextState;
     const box = host.getBoundingClientRect();
     const style = window.getComputedStyle(host);
     const nextWidth = box.width || parseFloat(style.width) || 760;
     const nextHeight = box.height || parseFloat(style.height) || 360;
-    if (width !== nextWidth || height !== nextHeight) layout(nextWidth, nextHeight);
-    active.attr('x1', x(state.year)).attr('x2', x(state.year));
+    const resized = width !== nextWidth || height !== nextHeight;
+    if (!resized && !changed) return;
+    if (resized) layout(nextWidth, nextHeight);
+    move(active, state, !resized).attr('transform', `translate(${x(state.year)},0)`);
+    positionLabels(!resized);
     overlay.attr('aria-valuenow', state.year).attr('aria-valuetext',
       `${state.year} 年${ctx.data.isProjection(state.year) ? '，预测' : ''}`);
   }

@@ -41,12 +41,34 @@
     const range = document.getElementById("year-range");
     const controlYear = document.getElementById("control-year");
     const controlEra = document.getElementById("control-era");
+    const oldShare = document.getElementById("old-share");
+    const clearBrush = document.getElementById("clear-brush");
+    const clearComparison = document.getElementById("clear-comparison");
     const playButton = document.getElementById("play-button");
     const playLabel = document.getElementById("play-label");
     const playGlyph = playButton ? playButton.querySelector(".play-glyph") : null;
 
     if (range && Number(range.value) !== state.year) range.value = String(state.year);
-    if (controlYear) controlYear.textContent = String(state.year);
+    const year = String(state.year);
+    if (controlYear && controlYear.textContent !== year) controlYear.textContent = year;
+    if (oldShare) {
+      const text = (window.Viz.data.share(state.year, 65) * 100).toFixed(1) + "%";
+      if (oldShare.textContent !== text) oldShare.textContent = text;
+      const forecast = window.Viz.data.isProjection(state.year);
+      oldShare.parentElement.classList.toggle("is-projection", forecast);
+      range?.setAttribute("aria-valuetext", year + (forecast ? " 年，预测" : " 年，历史估算"));
+    }
+    if (clearBrush) {
+      clearBrush.hidden = !state.brushRange;
+      if (state.brushRange) clearBrush.textContent = state.brushRange.join("–") + "  ×";
+    }
+    if (clearComparison) {
+      clearComparison.hidden = !state.compareCountry;
+      if (state.compareCountry) {
+        const country = window.Viz.data.meta().countries.find(item => item.code === state.compareCountry);
+        clearComparison.textContent = "中国  /  " + country.name + "  ×";
+      }
+    }
     if (controlEra) {
       const projection = window.Viz.data.isProjection(state.year);
       controlEra.textContent = projection ? "WPP 预测" : "历史估算";
@@ -71,15 +93,69 @@
     const startInput = form.elements.namedItem("start");
     const endInput = form.elements.namedItem("end");
 
-    for (const input of [yearInput, startInput, endInput]) {
+    const slider = document.getElementById("settings-slider");
+    const previous = document.getElementById("settings-prev");
+    const next = document.getElementById("settings-next");
+    const fullRange = document.getElementById("settings-full");
+    const yearError = document.getElementById("year-error");
+    const rangeError = document.getElementById("range-error");
+    const fields = [yearInput, startInput, endInput];
+    for (const input of [...fields, slider]) {
       input.min = String(firstYear);
       input.max = String(lastYear);
     }
-
-    function validateRange() {
-      const invalid = startInput.valueAsNumber > endInput.valueAsNumber;
-      endInput.setCustomValidity(invalid ? "终止年份不能早于起始年份。" : "");
+    const ticks = dialog.querySelector(".settings-ticks");
+    for (let i = 0; i <= 4; i++) {
+      const tick = document.createElement("span");
+      tick.textContent = Math.round(firstYear + (lastYear - firstYear) * i / 4);
+      ticks.append(tick);
     }
+
+    function showError(node, message) {
+      node.hidden = !message;
+      if (node.textContent !== message) node.textContent = message;
+    }
+
+    // 输入框和滑块只编辑弹窗中的值，确认后才更新图表。
+    function refresh(submitting = false) {
+      const year = yearInput.valueAsNumber;
+      const start = startInput.valueAsNumber;
+      const end = endInput.valueAsNumber;
+      if (yearInput.validity.valid) slider.value = yearInput.value;
+      const progress = (slider.valueAsNumber - firstYear) / (lastYear - firstYear);
+      slider.style.setProperty("--progress", progress * 100 + "%");
+      previous.disabled = !yearInput.validity.valid || year === firstYear;
+      next.disabled = !yearInput.validity.valid || year === lastYear;
+      fullRange.disabled = start === firstYear && end === lastYear;
+
+      endInput.setCustomValidity("");
+      const inverted = startInput.validity.valid && endInput.validity.valid && start > end;
+      if (inverted) endInput.setCustomValidity("终止年份不能早于起始年份");
+      for (const field of fields) {
+        const complete = field.value.length >= 4 || field.validity.customError;
+        const show = submitting || complete || field.getAttribute("aria-invalid") === "true";
+        field.setAttribute("aria-invalid", String(show && !field.validity.valid));
+      }
+      const hint = `请输入 ${firstYear} 至 ${lastYear} 之间的整数年份`;
+      showError(yearError, yearInput.getAttribute("aria-invalid") === "true" ? hint : "");
+      const badRange = [startInput, endInput].some(field => field.getAttribute("aria-invalid") === "true");
+      showError(rangeError, inverted ? endInput.validationMessage : badRange ? hint : "");
+    }
+
+    function setYear(year) {
+      yearInput.value = year;
+      refresh();
+    }
+
+    previous.addEventListener("click", () => setYear(yearInput.valueAsNumber - 1));
+    next.addEventListener("click", () => setYear(yearInput.valueAsNumber + 1));
+    slider.addEventListener("input", () => setYear(slider.value));
+    fullRange.addEventListener("click", () => {
+      startInput.value = firstYear;
+      endInput.value = lastYear;
+      refresh();
+    });
+    for (const field of fields) field.addEventListener("input", () => refresh());
 
     document.getElementById("settings-button").addEventListener("click", function () {
       pause();
@@ -88,16 +164,20 @@
       yearInput.value = state.year;
       startInput.value = startYear;
       endInput.value = endYear;
-      validateRange();
+      refresh();
       dialog.showModal();
     });
 
     document.getElementById("settings-cancel").addEventListener("click", () => dialog.close());
-    form.addEventListener("input", validateRange);
+    document.getElementById("settings-close").addEventListener("click", () => dialog.close());
     form.addEventListener("submit", function (event) {
       event.preventDefault();
-      validateRange();
-      if (!form.reportValidity()) return;
+      refresh(true);
+      const invalid = fields.find(field => !field.validity.valid);
+      if (invalid) {
+        invalid.focus();
+        return;
+      }
 
       const newStart = startInput.valueAsNumber;
       const newEnd = endInput.valueAsNumber;
@@ -149,6 +229,8 @@
       if (document.hidden) pause();
     });
 
+    document.getElementById("clear-brush")?.addEventListener("click", () => window.Viz.state.emit("brush", null));
+    document.getElementById("clear-comparison")?.addEventListener("click", () => window.Viz.state.emit("country", null));
     initSettings();
     window.Viz.state.subscribe(syncControls);
   }
