@@ -198,7 +198,6 @@
     initChart("pyramid", "chart-pyramid");
     initChart("compare", "chart-compare");
     initChart("trend", "chart-trend");
-    initChart("ageStructure", "chart-age-structure");
     window.Viz.state.subscribe(scheduleRender);
     attachResizeBehaviour();
     renderAll(latestState);

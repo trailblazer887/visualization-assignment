@@ -95,7 +95,7 @@ async function main() {
     mobile: false
   });
   for (let attempt = 0; attempt < 80; attempt += 1) {
-    if (await evaluate("document.readyState === 'complete' && !!document.querySelector('#chart-trend svg')")) break;
+    if (await evaluate("document.readyState === 'complete' && !!document.querySelector('.vital-rates')")) break;
     await sleep(100);
   }
   await evaluate("Viz.state.emit('year', 2023); true");
@@ -103,9 +103,7 @@ async function main() {
 
   const figures = [
     ["#chart-pyramid", "chart-pyramid.png"],
-    ["#chart-compare", "chart-compare.png"],
-    ["#chart-trend", "chart-trend.png"],
-    ["#chart-age-structure", "chart-age-structure.png"]
+    ["#chart-compare", "chart-compare.png"]
   ];
   for (const [selector, fileName] of figures) {
     const box = await evaluate(`(() => {

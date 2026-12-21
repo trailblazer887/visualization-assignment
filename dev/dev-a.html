@@ -46,6 +46,10 @@
     .panel-header { padding: 17px 16px 0; }
     h2 { font-size: 17px; margin: 0 0 5px; }
     #chart-pyramid { position: relative; height: 560px; }
+    .py-root { height: 100%; font-size: 12px; }
+    .py-svg { width: 100%; height: 100%; }
+    .py-grid { stroke: #e3e8eb; }
+    .projection-divider { stroke: #b57c48; stroke-dasharray: 4 4; }
     #chart-age-structure { position: relative; height: 360px; }
     @media (max-width: 760px) {
       .toolbar { grid-template-columns: 1fr; }
@@ -99,7 +103,7 @@
 
     <section class="panel" aria-labelledby="pyramid-title">
       <div class="panel-header">
-        <h2 id="pyramid-title">人口金字塔与年龄组人口占比</h2>
+        <h2 id="pyramid-title">中国人口代际演化</h2>
       </div>
       <div id="chart-pyramid"></div>
     </section>

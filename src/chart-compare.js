@@ -1,367 +1,253 @@
-(function () {
-  "use strict";
+(function (window, d3) {
+  'use strict';
 
-  window.Viz = window.Viz || {};
-  window.Viz.charts = window.Viz.charts || {};
+  const Viz = window.Viz = window.Viz || {};
+  Viz.charts = Viz.charts || {};
+  const { countries: colors, ages: bands, move } = Viz.chartTheme;
+  const share = d3.format('.2%');
+  const pct = d3.format('.1%');
+  const count = d3.format(',');
+  const keys = bands.map(band => band.key);
+  let ctx, host, svg, tooltip, buttons, state, series, forecast;
+  let width, height, x, y, left, right, top, bottom, fontSize;
+  let paths, points, marker, hovering;
 
-  const COUNTRIES = [
-    { code: "CHN", name: "中国" },
-    { code: "JPN", name: "日本" },
-    { code: "KOR", name: "韩国" },
-    { code: "USA", name: "美国" },
-    { code: "IND", name: "印度" }
-  ];
-
-  const { countries: COLORS, move } = window.Viz.chartTheme;
-  const FIRST_YEAR = 1950;
-  const LAST_YEAR = 2050;
-  const METRIC_LABEL = "65 岁及以上占比";
-
-  let hostEl = null;
-  let plotEl = null;
-  let tooltipEl = null;
-  let ctxRef = null;
-  let lastState = null;
-  let lastWidth = 0;
-  let lastHeight = 0;
-  let positionYear;
-  let allSeries;
-
-  function init(host, ctx) {
-    hostEl = host;
-    ctxRef = ctx;
-    lastState = null;
-    allSeries = COUNTRIES.map(country => {
-      const { years, values } = ctx.data.compare(country.code, 65);
-      return { ...country, data: years.map((year, i) => ({ year, value: values[i] })) };
-    });
-    host.innerHTML = '<div class="compare-plot"></div>';
-    plotEl = host.querySelector(".compare-plot");
-    tooltipEl = window.Viz.createChartTooltip(host);
+  function buildSeries(country) {
+    const data = ctx.data.ageStructure(country.code);
+    const rows = [];
+    for (const [index, year] of data.years.entries()) {
+      if (ctx.yearRange && (year < ctx.yearRange.min || year > ctx.yearRange.max)) continue;
+      const counts = keys.map(k => data[k][index]);
+      const total = d3.sum(counts);
+      const fractions = counts.map(n => n / total);
+      rows.push({ year, counts, fractions, young: fractions[0], old: fractions[2] });
+    }
+    return { ...country, rows, byYear: new Map(rows.map(row => [row.year, row])) };
   }
 
-  function selectCountry(code) {
-    const current = lastState ? lastState.compareCountry : null;
-    const next = code === "CHN" || code === current ? null : code;
-    ctxRef.emit("country", next);
+  function init(hostEl, context) {
+    host = hostEl;
+    ctx = context;
+    state = hovering = null;
+    const meta = ctx.data.meta();
+    forecast = meta.projectionFrom;
+    series = meta.countries.map(buildSeries);
+    host.replaceChildren();
+    const root = d3.select(host).append('div').attr('class', 'evolution-chart');
+    svg = root.append('svg').attr('class', 'compare-svg').attr('role', 'img')
+      .attr('aria-label', '五国人口结构轨迹，横轴为少儿占比，纵轴为老年占比。可用下方国家按钮选择对比国。')
+      .attr('fill', '#50666e');
+    tooltip = Viz.createChartTooltip(host);
+    const summary = root.append('section').attr('class', 'country-summary').attr('aria-label', '五国年龄结构对比');
+    summary.append('h3').attr('class', 'country-heading').text('五国年龄结构对比');
+    const columns = summary.append('div').attr('class', 'country-columns');
+    columns.append('span').text('国家');
+    columns.append('div').attr('class', 'band-legend').selectAll('span').data(bands).join('span')
+      .attr('class', 'summary-key').style('--key', d => d.color)
+      .text((d, i) => i === 2 ? '≥65 岁' : d.label);
+    columns.append('span').text('老年占比');
+    buttons = summary.selectAll('button').data(series).join('button')
+      .attr('type', 'button').attr('data-country', d => d.code).style('--key', d => colors[d.code])
+      .on('click', (_, d) => selectCountry(d))
+      .on('pointerenter focus', (_, d) => show(d, d.byYear.get(state.year)))
+      .on('pointerleave blur', hide);
+    buttons.append('span').attr('class', 'summary-key').text(d => d.name);
+    buttons.append('span').attr('class', 'country-band').attr('aria-hidden', 'true')
+      .selectAll('span').data(() => bands).join('span').style('background-color', d => d.color);
+    buttons.append('span').attr('class', 'old-fraction');
   }
 
-  function render(state) {
-    if (!plotEl) return;
-    const rect = plotEl.getBoundingClientRect();
-    const width = Math.max(250, rect.width || hostEl.clientWidth || 480);
-    const height = Math.max(200, rect.height || 430);
-    if (lastState && state.compareCountry === lastState.compareCountry &&
-        width === lastWidth && height === lastHeight) {
-      if (state.year !== lastState.year) positionYear(state, true);
-      lastState = state;
-      return;
-    }
-    lastState = state;
-    lastWidth = width;
-    lastHeight = height;
-
-    const narrow = width < 500;
-    const margin = {
-      top: 34,
-      right: Math.max(130, Math.min(215, Math.round(width * .295))),
-      bottom: 34,
-      left: narrow ? 37 : 42
-    };
-    const innerWidth = Math.max(100, width - margin.left - margin.right);
-    const innerHeight = Math.max(130, height - margin.top - margin.bottom);
-    const forecast = ctxRef.data.meta().projectionFrom;
-    const maxValue = d3.max(allSeries, function (series) {
-      return d3.max(series.data, function (point) { return point.value; });
-    }) || 0.4;
-    const yMax = Math.min(0.55, Math.max(0.18, Math.ceil(maxValue * 11) / 10));
-    const x = d3.scaleLinear().domain([FIRST_YEAR, LAST_YEAR]).range([0, innerWidth]).clamp(true);
-    const y = d3.scaleLinear().domain([0, yMax]).nice().range([innerHeight, 0]);
-    const tickYears = narrow ? [1950, 1975, 2000, 2025, 2050] : [1950, 1970, 1990, 2010, 2030, 2050];
-
-    const activeElement = document.activeElement;
-    const focusedCountry = plotEl.contains(activeElement) ? activeElement.getAttribute("data-country") : null;
-    tooltipEl.hide();
-    d3.select(plotEl).selectAll("svg").remove();
-    const svg = d3.select(plotEl)
-      .append("svg")
-      .attr("class", "chart-svg")
-      .attr("viewBox", "0 0 " + width + " " + height)
-      .attr("role", "group")
-      .attr("aria-labelledby", "compare-title compare-desc");
-
-    svg.append("title").attr("id", "compare-title").text("五国" + METRIC_LABEL + "趋势");
-    svg.append("desc").attr("id", "compare-desc").text(
-      "2024 年起为预测。点击曲线或使用键盘选择对比国，再选一次可取消。"
-    );
-
-    const root = svg.append("g").attr("transform", "translate(" + margin.left + "," + margin.top + ")");
-
-    root.append("rect")
-      .attr("class", "projection-band")
-      .attr("x", x(forecast))
-      .attr("y", 0)
-      .attr("width", Math.max(0, x(LAST_YEAR) - x(forecast)))
-      .attr("height", innerHeight);
-
-    const yTicks = y.ticks(narrow ? 4 : 5);
-    const yGrid = root.append("g").attr("class", "chart-grid");
-    yGrid.selectAll("line")
-      .data(yTicks)
-      .join("line")
-      .attr("x1", 0)
-      .attr("x2", innerWidth)
-      .attr("y1", y)
-      .attr("y2", y);
-
-    root.append("g")
-      .attr("class", "chart-axis")
-      .selectAll("g")
-      .data(yTicks)
-      .join("g")
-      .attr("transform", function (value) { return "translate(0," + y(value) + ")"; })
-      .call(function (selection) {
-        selection.append("text")
-          .attr("class", "chart-tick")
-          .attr("x", -8)
-          .attr("dy", "0.32em")
-          .attr("text-anchor", "end")
-          .text(function (value) { return Math.round(value * 100) + "%"; });
-      });
-
-    root.append("g")
-      .attr("class", "chart-axis")
-      .attr("transform", "translate(0," + innerHeight + ")")
-      .selectAll("text")
-      .data(tickYears)
-      .join("text")
-      .attr("class", "chart-tick")
-      .attr("x", function (year) { return x(year); })
-      .attr("y", 20)
-      .attr("text-anchor", "middle")
-      .text(function (year) { return year; });
-
-    root.append("text")
-      .attr("class", "axis-label")
-      .attr("x", 0)
-      .attr("y", -15)
-      .text(METRIC_LABEL);
-
-    root.append("line")
-      .attr("class", "projection-divider")
-      .attr("x1", x(forecast))
-      .attr("x2", x(forecast))
-      .attr("y1", 0)
-      .attr("y2", innerHeight);
-
-    const line = d3.line()
-      .x(function (point) { return x(point.year); })
-      .y(function (point) { return y(point.value); });
-
-    const selectedCode = state.compareCountry;
-    const seriesGroup = root.append("g").attr("class", "compare-series");
-    const endpoints = allSeries.map(series => ({ code: series.code, y: y(series.data.at(-1).value) }))
-      .sort((a, b) => a.y - b.y);
-    // 韩国与日本的终值很接近，向两侧错开条形，并用引线保留实际终点。
-    const labelGap = Math.min(34, innerHeight / 8);
-    const labelYs = new Map(endpoints.map(({ code, y }) => [code, y]));
-    for (let i = 1; i < endpoints.length; i++) {
-      const prev = endpoints[i - 1], cur = endpoints[i];
-      const missing = labelYs.get(prev.code) + labelGap - cur.y;
-      if (missing > 0) {
-        const lift = Math.min(missing / 2, labelYs.get(prev.code) -
-          (i === 1 ? 10 : labelYs.get(endpoints[i - 2].code) + labelGap));
-        labelYs.set(prev.code, labelYs.get(prev.code) - lift);
-        labelYs.set(cur.code, cur.y + missing - lift);
-      }
-    }
-
-    allSeries.forEach(function (series) {
-      const isChina = series.code === "CHN";
-      const isSelected = series.code === selectedCode;
-      const active = isChina || isSelected;
-      const opacity = active ? 1 : selectedCode ? 0.21 : 0.72;
-      const widthScale = active ? (isChina ? 3 : 2.65) : 1.7;
-      const historical = series.data.filter(function (point) { return point.year < forecast; });
-      const projected = series.data.filter(function (point) { return point.year >= forecast - 1; });
-
-      const group = seriesGroup.append("g")
-        .attr("data-country", series.code)
-        .attr("class", "compare-series-item")
-        .attr("role", "button")
-        .attr("tabindex", 0)
-        .attr("aria-label", series.code === "CHN" ? "中国，取消对比" : "对比" + series.name)
-        .attr("aria-pressed", String(isSelected))
-        .on("click", () => selectCountry(series.code))
-        .on("keydown", function (event) {
-          if (event.key !== "Enter" && event.key !== " ") return;
-          event.preventDefault();
-          selectCountry(series.code);
-        });
-
-      group.append("path")
-        .datum(historical)
-        .attr("class", "country-line")
-        .attr("d", line)
-        .attr("stroke", COLORS[series.code])
-        .attr("stroke-width", widthScale)
-        .attr("opacity", opacity);
-
-      group.append("path")
-        .datum(projected)
-        .attr("class", "country-line country-projection-line")
-        .attr("d", line)
-        .attr("stroke", COLORS[series.code])
-        .attr("stroke-width", widthScale)
-        .attr("stroke-dasharray", "5 4")
-        .attr("opacity", opacity);
-
-      const last = series.data[series.data.length - 1];
-      const endX = x(last.year);
-      const endY = y(last.value);
-      const labelY = labelYs.get(series.code);
-      group.append("circle")
-        .attr("class", "country-end-dot")
-        .attr("cx", endX)
-        .attr("cy", endY)
-        .attr("r", active ? 3.2 : 2.2)
-        .attr("fill", COLORS[series.code])
-        .attr("opacity", opacity);
-      group.append("line")
-        .attr("x1", endX + 2).attr("y1", endY).attr("x2", endX + 16).attr("y2", labelY)
-        .attr("stroke", COLORS[series.code]).attr("opacity", opacity * .75);
-      const rank = group.append("g").attr("class", "country-rank");
-      const barStart = narrow ? 48 : 54;
-      const barWidth = margin.right - barStart - (narrow ? 43 : 51);
-      rank.append("rect").attr("x", endX + 4).attr("y", labelY - labelGap / 2)
-        .attr("width", margin.right - 4).attr("height", labelGap).attr("fill", "transparent");
-      rank.append("text")
-        .attr("class", "country-end-label").classed("is-active", active)
-        .attr("x", endX + 19).attr("y", labelY).attr("dy", ".35em").text(series.name);
-      rank.append("rect").attr("class", "country-rank-bar")
-        .attr("x", endX + barStart).attr("y", labelY - 5)
-        .attr("width", barWidth * last.value / y.domain()[1]).attr("height", 10)
-        .attr("fill", COLORS[series.code]).attr("opacity", opacity);
-      rank.append("text").attr("class", "country-rate").classed("is-active", active)
-        .attr("x", endX + margin.right - 1).attr("y", labelY).attr("dy", ".35em")
-        .attr("text-anchor", "end").text(d3.format(".1%")(last.value));
+  function updateSummary() {
+    const year = state.year;
+    buttons.attr('aria-pressed', d => d.code === state.compareCountry).each(function (country) {
+      const { fractions } = country.byYear.get(year);
+      const button = d3.select(this);
+      button.selectAll('.country-band span').style('width', (_, i) => (100 * fractions[i]) + '%');
+      button.select('.old-fraction').text(pct(fractions[2]));
+      const action = country.code === 'CHN' || country.code === state.compareCountry ? '取消对比' : '选择对比';
+      const values = bands.map((band, i) => band.label + ' ' + share(fractions[i])).join('，');
+      button.attr('aria-label', country.name + '，' + action + '。' + year + ' 年，' + values);
     });
+  }
 
-    const yearGroup = root.append("g").attr("class", "compare-year-focus").attr("pointer-events", "none");
-    const marker = yearGroup.append("line").attr("class", "chart-year-line").attr("y2", innerHeight);
-    const dots = yearGroup.selectAll("circle").data(allSeries).join("circle")
-      .attr("r", d => d.code === "CHN" || d.code === selectedCode ? 4.5 : 3)
-      .attr("opacity", d => !selectedCode || d.code === selectedCode || d.code === "CHN" ? 1 : .25)
-      .attr("fill", d => COLORS[d.code]).attr("stroke", "white").attr("stroke-width", 1.3);
-    positionYear = (next, animate) => {
-      const px = x(next.year);
-      move(marker, next, animate).attr("x1", px).attr("x2", px);
-      move(dots, next, animate).attr("cx", px).attr("cy", d => y(d.data[next.year - FIRST_YEAR].value));
-    };
-    positionYear(state, false);
+  function selectCountry(country) {
+    hide();
+    ctx.emit('country', country.code === 'CHN' || country.code === state.compareCountry ? null : country.code);
+  }
 
-    const interaction = root.append("g").attr("class", "compare-interaction");
-    const hoverLine = interaction.append("line").attr("pointer-events", "none")
-      .attr("stroke", "rgba(23,40,44,.22)")
-      .attr("stroke-width", 1)
-      .attr("visibility", "hidden");
-    const hoverDots = interaction.append("g").attr("pointer-events", "none").attr("visibility", "hidden");
-    const hitArea = interaction.append("rect")
-      .attr("x", 0)
-      .attr("y", 0)
-      .attr("width", innerWidth)
-      .attr("height", innerHeight)
-      .attr("fill", "transparent")
-      .style("cursor", "crosshair");
+  function show(country, row) {
+    if (!row) return;
+    if (hovering !== country) {
+      hovering = country;
+      highlight();
+    }
+    const px = x(row.young), py = y(row.old);
+    marker.attr('visibility', 'visible').attr('cx', px).attr('cy', py).attr('stroke', colors[country.code]);
+    const rows = bands.map((band, index) => ({
+      label: band.label, color: band.color,
+      value: count(row.counts[index]) + ' 人（' + share(row.fractions[index]) + '）'
+    }));
+    tooltip.show(country.name + ' · ' + row.year + ' 年' + (row.year >= forecast ? ' · 预测' : ' · 估算'), rows, px, py);
+  }
 
-    hitArea
-      .on("pointermove", function (event) {
-        const pointer = d3.pointer(event, root.node());
-        const exactYear = x.invert(pointer[0]);
-        const year = Math.round(exactYear);
-        const index = year - FIRST_YEAR;
-        hitArea.style("cursor", curveAt(exactYear, pointer[1]) ? "pointer" : "crosshair");
-        hoverLine
-          .attr("x1", x(year))
-          .attr("x2", x(year))
-          .attr("y1", 0)
-          .attr("y2", innerHeight)
-          .attr("visibility", "visible");
-        hoverDots.selectAll("*").remove();
-        hoverDots.attr("visibility", "visible");
-        const rows = allSeries.map(function (series) {
-          return {
-            code: series.code,
-            name: series.name,
-            value: series.data[index] ? series.data[index].value : null
-          };
-        }).sort(function (a, b) {
-          return (b.value || -1) - (a.value || -1);
-        });
-        rows.forEach(function (row) {
-          if (row.value === null) return;
-          hoverDots.append("circle")
-            .attr("cx", x(year))
-            .attr("cy", y(row.value))
-            .attr("r", 3.4)
-            .attr("fill", COLORS[row.code])
-            .attr("stroke", "#fbfaf6")
-            .attr("stroke-width", 1.5);
-        });
-        const [left, top] = d3.pointer(event, hostEl);
-        const tooltipRows = rows.map(function (row) {
-          return {
-            label: row.name, color: COLORS[row.code],
-            value: Number.isFinite(row.value) ? (row.value * 100).toFixed(1) + "%" : null
-          };
-        });
-        const forecast = ctxRef.data.isProjection(year) ? " · 预测" : "";
-        tooltipEl.show(year + " 年 · " + METRIC_LABEL + forecast, tooltipRows, left, top);
-      })
-      .on("pointerleave", function () {
-        hoverLine.attr("visibility", "hidden");
-        hoverDots.attr("visibility", "hidden");
-        tooltipEl.hide();
-      })
-      .on("click", function (event) {
-        const pointer = d3.pointer(event, root.node());
-        const exactYear = x.invert(pointer[0]);
-        const code = curveAt(exactYear, pointer[1]);
-        if (code) selectCountry(code);
-        else ctxRef.emit("year", Math.round(exactYear));
+  function hide() {
+    hovering = null;
+    marker.attr('visibility', 'hidden');
+    tooltip.hide();
+    highlight();
+  }
+
+  function highlight() {
+    const active = hovering?.code || state.compareCountry;
+    const focused = d => d.code === active || d.code === 'CHN';
+    buttons.classed('is-highlighted', d => d === hovering);
+    paths.attr('opacity', d => focused(d) ? 1 : active ? .2 : .72)
+      .selectAll('.country-line').attr('stroke-width', d => focused(d) ? 2.8 : 1.8);
+    points.attr('opacity', d => active && !focused(d) ? .57 : 1);
+    points.select('.country-halo').attr('opacity', d => focused(d) ? .18 : .08);
+    points.select('.country-dot').attr('r', d => focused(d) ? 6 : 4.8);
+  }
+
+  function drawAxes() {
+    const compact = width < 460;
+    left = compact ? 34 : 40;
+    right = width - 13;
+    top = 32;
+    bottom = height - 44;
+    fontSize = parseFloat(getComputedStyle(svg.node()).fontSize);
+    x = d3.scaleLinear([0, .45], [left, right]);
+    y = d3.scaleLinear([0, .42], [bottom, top]);
+    const ticks = [0, .1, .2, .3, .4];
+    const axis = svg.append('g').attr('class', 'chart-axis');
+    axis.append('path').attr('fill', '#fcf6ee')
+      .attr('d', 'M' + left + ',' + bottom + 'L' + x(.42) + ',' + top + 'H' + left + 'Z');
+    const grid = axis.append('g').attr('class', 'chart-grid');
+    grid.selectAll('.vertical').data(ticks).join('line')
+      .attr('x1', x).attr('x2', x).attr('y1', top).attr('y2', bottom);
+    grid.selectAll('.horizontal').data(ticks).join('line')
+      .attr('x1', left).attr('x2', right).attr('y1', y).attr('y2', y);
+    axis.append('g').selectAll('text').data(ticks.slice(1)).join('text')
+      .attr('x', left - 7).attr('y', y).attr('text-anchor', 'end').attr('dy', '.34em').text(d3.format('.0%'));
+    axis.append('g').selectAll('text').data(ticks).join('text')
+      .attr('x', x).attr('y', bottom + 17).attr('text-anchor', 'middle').text(d3.format('.0%'));
+    axis.append('text').attr('class', 'axis-label').attr('x', 0).attr('y', 17).text('↑ 65 岁及以上占比');
+    axis.append('text').attr('class', 'axis-label').attr('x', right).attr('y', height - 6)
+      .attr('text-anchor', 'end').text('0–14 岁占比 →');
+    // 两轴取值均为全国人口占比，x + y 恒定的斜线对应相同的 15–64 岁占比。
+    const guides = svg.append('g').attr('class', 'structure-guides');
+    for (const sum of [.3, .4, .5]) {
+      const a = Math.max(0, sum - .42), b = Math.min(sum, .45);
+      guides.append('line').attr('class', 'adult-isoline')
+        .attr('x1', x(a)).attr('y1', y(sum - a)).attr('x2', x(b)).attr('y2', y(sum - b))
+        .attr('stroke', '#94afab').attr('stroke-width', 1).attr('stroke-dasharray', '2 4');
+    }
+    guides.append('line').attr('class', 'equal-share')
+      .attr('x1', left).attr('y1', bottom).attr('x2', x(.42)).attr('y2', top)
+      .attr('stroke', '#b57e43').attr('stroke-width', 1.4);
+    const angle = Math.atan2(top - bottom, x(.42) - left) * 180 / Math.PI;
+    guides.append('text').attr('text-anchor', 'middle').attr('fill', '#965a21')
+      .attr('transform', 'translate(' + x(.332) + ',' + y(.332) + ') rotate(' + angle + ')')
+      .attr('y', -6).attr('font-size', compact ? 11 : fontSize)
+      .text(compact ? '老年 = 少儿' : '老年占比 = 少儿占比');
+  }
+
+  function drawPlot() {
+    svg.selectAll('*').remove();
+    svg.attr('viewBox', '0 0 ' + width + ' ' + height);
+    drawAxes();
+    const line = d3.line().x(d => x(d.young)).y(d => y(d.old));
+    paths = svg.append('g').selectAll('g').data(series).join('g').attr('class', 'compare-series-item')
+      .attr('data-country', d => d.code).attr('stroke', d => colors[d.code]);
+    paths.append('path').attr('class', 'country-line country-history-line')
+      .attr('d', d => line(d.rows.filter(row => row.year < forecast)));
+    paths.append('path').attr('class', 'country-line country-projection-line')
+      .attr('d', d => line(d.rows.filter(row => row.year >= forecast - 1))).attr('stroke-dasharray', '5 4');
+    paths.append('circle').attr('r', 2.6).attr('fill', 'white').attr('stroke-width', 1.4)
+      .attr('cx', d => x(d.rows[0].young)).attr('cy', d => y(d.rows[0].old));
+    paths.append('path').attr('class', 'trajectory-end').attr('d', 'M0,0L-9,-4L-7,0L-9,4Z')
+      .attr('fill', d => colors[d.code]).attr('stroke', 'none').attr('transform', d => {
+        const a = d.rows.at(-2), b = d.rows.at(-1);
+        const angle = Math.atan2(y(b.old) - y(a.old), x(b.young) - x(a.young)) * 180 / Math.PI;
+        return 'translate(' + x(b.young) + ',' + y(b.old) + ') rotate(' + angle + ')';
       });
+    paths.filter(d => d.code === 'CHN').raise();
+    // 轨迹重叠时先按屏幕距离选择最近的年点，下方按钮始终可独立选国。
+    const all = series.flatMap(country => country.rows.map(row => ({ country, row, x: x(row.young), y: y(row.old) })));
+    const nearest = event => {
+      const [px, py] = d3.pointer(event, svg.node());
+      return d3.least(all, d => (d.x - px) ** 2 + (d.y - py) ** 2);
+    };
+    svg.append('g').selectAll('path').data(series).join('path')
+      .attr('class', 'country-target').attr('d', d => line(d.rows)).attr('fill', 'none')
+      .attr('stroke', 'transparent').attr('stroke-width', 14)
+      .on('pointermove', event => {
+        const { country, row } = nearest(event);
+        show(country, row);
+      }).on('pointerleave', hide).on('click', event => selectCountry(nearest(event).country));
+    points = svg.append('g').selectAll('g').data(series).join('g').attr('class', 'country-point')
+      .attr('data-country', d => d.code).attr('fill', d => colors[d.code])
+      .on('pointerenter pointermove', (_, d) => show(d, d.byYear.get(state.year)))
+      .on('pointerleave', hide).on('click', (_, d) => selectCountry(d));
+    points.append('line').attr('class', 'label-leader').attr('stroke', d => colors[d.code])
+      .attr('stroke-opacity', .75).attr('pointer-events', 'none');
+    points.append('circle').attr('class', 'country-halo').attr('r', 11);
+    points.append('circle').attr('class', 'country-dot').attr('stroke', 'white').attr('stroke-width', 1.8);
+    points.append('text').attr('class', 'country-end-label').attr('text-anchor', 'middle')
+      .attr('dy', '.34em').text(d => d.name);
+    marker = svg.append('circle').attr('visibility', 'hidden').attr('r', 7.8).attr('stroke-width', 2)
+      .attr('pointer-events', 'none').attr('fill', 'none');
+  }
 
-    if (focusedCountry) {
-      seriesGroup.select('[data-country="' + focusedCountry + '"]').node()?.focus({ preventScroll: true });
-    }
-
-    function curveAt(year, pointerY) {
-      const before = Math.floor(year) - FIRST_YEAR;
-      const after = Math.ceil(year) - FIRST_YEAR;
-      const fraction = year % 1;
-      let nearest = null;
-      let minDistance = 10;
-      for (const series of allSeries) {
-        const start = series.data[before].value;
-        const end = series.data[after].value;
-        if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
-        const distance = Math.abs(y(start + (end - start) * fraction) - pointerY);
-        if (distance < minDistance) {
-          nearest = series.code;
-          minDistance = distance;
-        }
+  // 优先将国名紧贴圆点。早期年份里多个国家几乎重合，逐圈向外找空位并补引线。
+  function positionPoints(animate) {
+    const locations = series.map(d => {
+      const row = d.byYear.get(state.year);
+      return { px: x(row.young), py: y(row.old) };
+    });
+    const labels = [];
+    const w = fontSize + 3, h = Math.ceil(fontSize * .75) + 1;
+    const candidates = [[w + 8, 0], [-w - 8, 0], [0, -h - 9], [0, h + 9],
+      [w + 3, -h - 6], [-w - 3, -h - 6], [w + 3, h + 6], [-w - 3, h + 6]];
+    for (let radius = 30; radius <= 105; radius += 10) {
+      for (let angle = 0; angle < 2 * Math.PI - .01; angle += Math.PI / 8) {
+        candidates.push([radius * Math.cos(angle), radius * Math.sin(angle)]);
       }
-      return nearest;
     }
+    points.each(function (_, i) {
+      const { px, py } = locations[i];
+      const [dx, dy] = candidates.find(([offsetX, offsetY]) => {
+        const cx = px + offsetX, cy = py + offsetY;
+        if (cx - w < left || cx + w > right || cy - h < top || cy + h > bottom) return false;
+        const overlaps = (p, rx, ry) => Math.abs(cx - p.px) < rx && Math.abs(cy - p.py) < ry;
+        return !locations.some(p => overlaps(p, w + 7, h + 7)) &&
+          !labels.some(p => overlaps(p, w * 2, h * 2));
+      }) || candidates[0];
+      labels.push({ px: px + dx, py: py + dy });
+      const group = d3.select(this);
+      group.select('.label-leader').attr('x2', dx).attr('y2', dy)
+        .attr('visibility', Math.hypot(dx, dy) >= 29 ? 'visible' : 'hidden');
+      group.select('text').attr('x', dx).attr('y', dy);
+      move(group, state, animate).attr('transform', 'translate(' + px + ',' + py + ')');
+    });
+  }
+
+  function render(next) {
+    const box = svg.node().getBoundingClientRect();
+    if (!box.width || !box.height) return;
+    const resized = !state || width !== box.width || height !== box.height;
+    const animate = !resized && state.year !== next.year && Math.abs(state.year - next.year) < 10;
+    state = next;
+    width = box.width;
+    height = box.height;
+    if (resized) drawPlot();
+    hide();
+    updateSummary();
+    positionPoints(animate);
   }
 
   function resize() {
-    if (lastState) render(lastState);
+    if (state) render(state);
   }
 
-  window.Viz.charts.compare = {
-    init: init,
-    render: render,
-    resize: resize
-  };
-})();
+  Viz.charts.compare = { init, render, resize };
+})(window, window.d3);

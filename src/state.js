@@ -9,6 +9,7 @@
     year: 2023,
     playing: false,
     playbackRange: null,
+    playbackSpeed: 1,
     brushRange: null,
     compareCountry: null,
     hoverAge: null
