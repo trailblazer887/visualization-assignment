@@ -50,7 +50,8 @@
     .py-svg { width: 100%; height: 100%; }
     .py-grid { stroke: #e3e8eb; }
     .projection-divider { stroke: #b57c48; stroke-dasharray: 4 4; }
-    #chart-age-structure { position: relative; height: 360px; }
+    #chart-age-structure, #chart-growth { position: relative; height: 360px; }
+    #chart-growth svg { display: block; font-variant-numeric: tabular-nums; }
     @media (max-width: 760px) {
       .toolbar { grid-template-columns: 1fr; }
       header { padding-top: 24px; }
@@ -110,8 +111,10 @@
     <section class="panel" aria-labelledby="age-title">
       <div class="panel-header">
         <h2 id="age-title">中国三个年龄段的人口占比</h2>
+        <button id="toggle-growth" type="button" aria-controls="chart-age-structure chart-growth" aria-pressed="false">增量分解</button>
       </div>
       <div id="chart-age-structure"></div>
+      <div id="chart-growth" hidden></div>
     </section>
   </main>
   <script src="../vendor/d3.v7.9.0.js"></script>
@@ -126,6 +129,7 @@
   <script src="../src/chart-tooltip.js"></script>
   <script src="../src/chart-pyramid.js"></script>
   <script src="../src/chart-age-structure.js"></script>
+  <script src="../src/chart-growth.js"></script>
   <script>
     (() => {
       const byId = id => document.getElementById(id);
@@ -138,14 +142,18 @@
       let state = { year: 2023, playing: false, brushRange: null, compareCountry: null, hoverAge: null };
       let frame = null;
       let lastStep = null;
+      const ageHost = byId('chart-age-structure');
+      const growthHost = byId('chart-growth');
 
       const charts = [
         [Viz.charts.pyramid, byId('chart-pyramid')],
-        [Viz.charts.ageStructure, byId('chart-age-structure')]
+        [Viz.charts.ageStructure, ageHost],
+        [Viz.charts.growth, growthHost]
       ];
       const fields = { year: 'year', play: 'playing', brush: 'brushRange', country: 'compareCountry', hoverAge: 'hoverAge' };
       const ctx = {
         data: Viz.data,
+        yearRange: { min: minYear, max: maxYear },
         emit(event, payload) {
           const key = fields[event];
           if (!key || state[key] === payload) return;
@@ -176,7 +184,9 @@
         play.setAttribute('aria-pressed', state.playing);
         brushLabel.textContent = state.brushRange ? state.brushRange.join('–') : '全时段';
         byId('brush-clear').disabled = state.brushRange === null;
-        for (const [chart] of charts) chart.render(state);
+        for (const [chart, host] of charts) {
+          if (!host.hidden) chart.render(state);
+        }
       }
 
       function advance(now) {
@@ -203,6 +213,14 @@
         if (year) selectYear(Number(year));
       });
       byId('country').addEventListener('change', event => ctx.emit('country', event.target.value || null));
+      byId('toggle-growth').addEventListener('click', event => {
+        const showGrowth = growthHost.hidden;
+        ageHost.hidden = showGrowth;
+        growthHost.hidden = !showGrowth;
+        byId('age-title').textContent = showGrowth ? '65 岁及以上人口增量（万人）' : '中国三个年龄段的人口占比';
+        event.currentTarget.setAttribute('aria-pressed', String(showGrowth));
+        render();
+      });
       byId('brush-form').addEventListener('submit', event => {
         event.preventDefault();
         const range = [start.valueAsNumber, end.valueAsNumber].sort((a, b) => a - b);
@@ -211,7 +229,9 @@
       });
       byId('brush-clear').addEventListener('click', () => ctx.emit('brush', null));
       window.addEventListener('resize', () => {
-        for (const [chart] of charts) chart.resize();
+        for (const [chart, host] of charts) {
+          if (!host.hidden) chart.resize();
+        }
       });
       render();
     })();

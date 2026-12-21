@@ -96,7 +96,7 @@
     if (!plotEl) return;
     if (!state.compareCountry) selectedMetric = null;
     const rect = plotEl.getBoundingClientRect();
-    if (lastState && state.compareCountry === lastState.compareCountry &&
+    if (lastState && state.cohort === lastState.cohort && state.compareCountry === lastState.compareCountry &&
         state.brushRange === lastState.brushRange && renderedMetric === selectedMetric &&
         rect.width === lastWidth && rect.height === lastHeight) {
       if (lastState.year !== state.year) positionYear(state, true);
@@ -192,6 +192,15 @@
       .text(year => year);
 
     if (!compareCountry) drawRateGap(root, Array.from(china.byYear.values()), x, y);
+    if (state.cohort) {
+      const { start, baseYear } = state.cohort;
+      root.append("rect").attr("class", "cohort-birth-window")
+        .attr("x", x(start)).attr("width", x(baseYear) - x(start))
+        .attr("height", innerHeight).attr("fill", "#edb12e").attr("opacity", 0.16);
+      const segment = [...china.byYear.values()].filter(d => d.year >= start && d.year <= baseYear);
+      root.append("path").attr("fill", "none").attr("stroke", "#ffc454").attr("stroke-width", 7)
+        .attr("d", d3.line().x(d => x(d.year)).y(d => y(d.birth))(segment));
+    }
     const rateGroup = root.append("g").attr("class", "rate-series");
     for (const series of allSeries) {
       const isChina = series.code === "CHN";
@@ -220,6 +229,16 @@
       }
     }
 
+    if (!compareCountry) {
+      const peaks = Array.from(document.querySelectorAll("[data-peak]"), item => Number(item.dataset.peak));
+      if (state.cohort && !peaks.includes(state.cohort.start)) peaks.push(state.cohort.start);
+      rateGroup.selectAll(".birth-peak").data(peaks.filter(year => china.byYear.has(year)))
+        .join("circle").attr("class", "birth-peak")
+        .attr("cx", x).attr("cy", year => y(china.byYear.get(year).birth))
+        .attr("r", year => year === state.cohort?.start ? 5 : 3.5)
+        .attr("stroke", METRICS[0].color).attr("stroke-width", 2)
+        .attr("fill", year => year === state.cohort?.start ? "#ffc454" : "white");
+    }
     const marker = root.append("line").attr("class", "chart-year-line").attr("y2", innerHeight);
     positionYear = (next, animate) => {
       marker.attr("visibility", next.year < firstYear || next.year > lastYear ? "hidden" : "visible");
@@ -249,7 +268,7 @@
           // 触屏切换会重绘画布，阻止浏览器补发的鼠标事件再次切换。
           if (event.sourceEvent.type === "touchend") event.sourceEvent.preventDefault();
           suppressClickUntil = Date.now() + 180;
-          toggleMetric(metric, input);
+          selectCurve(metric, point, input);
           return;
         }
         const years = event.selection?.map(pixel => Math.round(x.invert(pixel)));
@@ -286,7 +305,7 @@
         if (Date.now() < suppressClickUntil) return;
         const point = d3.pointer(event, root.node());
         const metric = metricAt(point);
-        if (metric) toggleMetric(metric, event);
+        if (metric) selectCurve(metric, point, event);
         else ctxRef.emit("year", Math.round(x.invert(point[0])));
       });
 
@@ -310,8 +329,15 @@
       })), left, top);
     }
 
+    function selectCurve(metric, point, input) {
+      if (compareCountry) return toggleMetric(metric, input);
+      tooltip.hide();
+      window.Viz.controls.trackBirth(Math.round(x.invert(point[0])));
+    }
+
     function metricAt([pointerX, pointerY]) {
-      if (!compareCountry) return null;
+      if (!compareCountry && (!window.Viz.controls?.trackBirth ||
+          Math.round(x.invert(pointerX)) > china.historical.at(-1).year)) return null;
       const radius = 8;
       const start = Math.floor(x.invert(pointerX - radius));
       const end = Math.ceil(x.invert(pointerX + radius));
@@ -331,7 +357,7 @@
           }
         }
       }
-      return closest;
+      return compareCountry || closest === "birth" ? closest : null;
     }
   }
 

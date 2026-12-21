@@ -818,8 +818,18 @@ async function main() {
       await sleep(100);
     }
     assert.ok(ready, `A 自测页未显示两张图：${url}`);
+    assert.deepEqual(await evaluate(`(() => {
+      const toggle = document.querySelector('#toggle-growth');
+      const ages = document.querySelector('#chart-age-structure');
+      const growth = document.querySelector('#chart-growth');
+      toggle.click();
+      const expanded = ages.hidden && !growth.hidden && toggle.getAttribute('aria-pressed') === 'true';
+      const bars = growth.querySelectorAll('.growth-bar').length;
+      toggle.click();
+      return [expanded, bars, !ages.hidden && growth.hidden];
+    })()`), [true, 6, true]);
   }
-  pass("A 自测页在真实和模拟数据模式下均可运行");
+  pass("A 自测页可在真实和模拟数据模式下切换至老年人口增量分解");
 
   assert.deepEqual(runtimeErrors, [], "页面存在运行时错误：" + runtimeErrors.join("\n | "));
   pass("控制台无运行时错误");
