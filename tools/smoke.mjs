@@ -1,104 +1,17 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import path from "node:path";
-import { pathToFileURL, fileURLToPath } from "node:url";
+import { evaluate, frames, rpc, runInBrowser, saveScreenshot, sleep } from "./browser.mjs";
 
-const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const imagesDir = process.env.VIZ_SCREENSHOT_DIR || path.join(rootDir, "images");
-const tempDir = path.join(rootDir, "tmp", "chrome-smoke-" + process.pid);
-const chromeCandidates = [
-  process.env.CHROME_PATH,
-  "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-  "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"
-].filter(Boolean);
-const chromePath = chromeCandidates.find(existsSync);
-if (!chromePath) throw new Error("找不到 Chrome 或 Edge，无法运行浏览器烟雾测试");
-
-mkdirSync(tempDir, { recursive: true });
-mkdirSync(imagesDir, { recursive: true });
-
-const port = 12300 + Math.floor(Math.random() * 1000);
-const pageUrl = pathToFileURL(path.join(rootDir, "index.html")).href;
-const chrome = spawn(chromePath, [
-  "--headless=new",
-  "--disable-gpu",
-  "--disable-background-networking",
-  "--disable-dev-shm-usage",
-  "--no-first-run",
-  "--remote-debugging-port=" + port,
-  "--user-data-dir=" + tempDir,
-  "--window-size=1440,1100",
-  pageUrl
-], { stdio: ["ignore", "ignore", "pipe"] });
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const passes = [];
-const runtimeErrors = [];
-let socket = null;
-let nextId = 1;
-const pending = new Map();
 
 function pass(name) {
   passes.push(name);
 }
 
-async function waitForDebugger() {
-  let lastError = null;
-  for (let attempt = 0; attempt < 80; attempt += 1) {
-    try {
-      const response = await fetch(`http://127.0.0.1:${port}/json/list`);
-      if (response.ok) {
-        const pages = await response.json();
-        const page = pages.find((item) => item.type === "page");
-        if (page) return page;
-      }
-    } catch (error) {
-      lastError = error;
-    }
-    await sleep(100);
-  }
-  throw new Error("浏览器调试端口未就绪：" + (lastError?.message || "超时"));
-}
-
-function rpc(method, params = {}) {
-  return new Promise((resolve, reject) => {
-    const id = nextId;
-    nextId += 1;
-    pending.set(id, { resolve, reject });
-    socket.send(JSON.stringify({ id, method, params }));
-  });
-}
-
-async function evaluate(expression) {
-  const response = await rpc("Runtime.evaluate", {
-    expression,
-    awaitPromise: true,
-    returnByValue: true,
-    userGesture: true
-  });
-  if (response.exceptionDetails) {
-    throw new Error(response.exceptionDetails.exception?.description || response.exceptionDetails.text);
-  }
-  return response.result?.value;
-}
-
-async function frames() {
-  await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
-  await sleep(60);
-}
-
 async function screenshot(fileName) {
   await evaluate("window.scrollTo({ top: 0, behavior: 'instant' })");
   await frames();
-  const metrics = await rpc("Page.getLayoutMetrics");
-  const size = metrics.cssContentSize;
-  const capture = await rpc("Page.captureScreenshot", {
-    format: "png",
-    captureBeyondViewport: true,
-    clip: { x: 0, y: 0, width: size.width, height: size.height, scale: 1 }
-  });
-  writeFileSync(path.join(imagesDir, fileName), Buffer.from(capture.data, "base64"));
+  const { cssContentSize: size } = await rpc("Page.getLayoutMetrics");
+  await saveScreenshot(fileName, { x: 0, y: 0, width: size.width, height: size.height, scale: 1 });
 }
 
 async function captureSettings(fileName) {
@@ -111,8 +24,7 @@ async function captureSettings(fileName) {
     return { x, y, width: Math.min(innerWidth, box.right + 72) - x,
       height: Math.min(innerHeight, box.bottom + 54) - y, scale: 1.5 };
   })()`);
-  const shot = await rpc("Page.captureScreenshot", { format: "png", clip });
-  writeFileSync(path.join(imagesDir, fileName), Buffer.from(shot.data, "base64"));
+  await saveScreenshot(fileName, clip, false);
 }
 
 async function clickCountry(country) {
@@ -128,7 +40,6 @@ async function clickCountry(country) {
   await frames();
 }
 
-
 async function ringPoint(country, year) {
   return evaluate(`(() => {
     const tick = document.querySelector('.vital-series[data-country="${country}"] [data-rate-year="${year}"] line');
@@ -137,18 +48,13 @@ async function ringPoint(country, year) {
   })()`);
 }
 
-async function clickRate(country, year, touch = false) {
+async function clickRate(country, year) {
   await evaluate("document.querySelector('.vital-rates').scrollIntoView({behavior:'instant', block:'center'})");
   await frames();
   const point = await ringPoint(country, year);
-  if (touch) {
-    await rpc("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
-    await rpc("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-  } else {
-    await rpc("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
-    await rpc("Input.dispatchMouseEvent", { type: "mousePressed", ...point, button: "left", buttons: 1, clickCount: 1 });
-    await rpc("Input.dispatchMouseEvent", { type: "mouseReleased", ...point, button: "left", buttons: 0, clickCount: 1 });
-  }
+  await rpc("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
+  await rpc("Input.dispatchMouseEvent", { type: "mousePressed", ...point, button: "left", buttons: 1, clickCount: 1 });
+  await rpc("Input.dispatchMouseEvent", { type: "mouseReleased", ...point, button: "left", buttons: 0, clickCount: 1 });
   await frames();
 }
 
@@ -167,7 +73,7 @@ async function dragAcrossRing() {
   await frames();
 }
 
-async function dragYearHandle(from, to, touch = false) {
+async function dragYearHandle(from, to) {
   const { left, width, y, min, max } = await evaluate(`(() => {
     const track = document.querySelector('.interval-track');
     const box = track.getBoundingClientRect();
@@ -176,65 +82,15 @@ async function dragYearHandle(from, to, touch = false) {
       ...Viz.state.yearRange };
   })()`);
   const point = year => ({ x: left + width * (year - min) / (max - min), y });
-  if (touch) {
-    await rpc("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point(from)] });
-    await rpc("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [point((from + to) / 2)] });
-    await rpc("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [point(to)] });
-    await rpc("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-  } else {
-    await rpc("Input.dispatchMouseEvent", { type: "mousePressed", ...point(from), button: "left", buttons: 1, clickCount: 1 });
-    await rpc("Input.dispatchMouseEvent", { type: "mouseMoved", ...point(to), button: "left", buttons: 1 });
-    await rpc("Input.dispatchMouseEvent", { type: "mouseReleased", ...point(to), button: "left", buttons: 0, clickCount: 1 });
-  }
+  await rpc("Input.dispatchMouseEvent", { type: "mousePressed", ...point(from), button: "left", buttons: 1, clickCount: 1 });
+  await rpc("Input.dispatchMouseEvent", { type: "mouseMoved", ...point(to), button: "left", buttons: 1 });
+  await rpc("Input.dispatchMouseEvent", { type: "mouseReleased", ...point(to), button: "left", buttons: 0, clickCount: 1 });
   await frames();
 }
 
-async function main() {
-  const page = await waitForDebugger();
-  socket = new WebSocket(page.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => {
-    socket.addEventListener("open", resolve, { once: true });
-    socket.addEventListener("error", reject, { once: true });
-  });
-  socket.addEventListener("message", function (event) {
-    const message = JSON.parse(String(event.data));
-    if (message.id && pending.has(message.id)) {
-      const handlers = pending.get(message.id);
-      pending.delete(message.id);
-      if (message.error) handlers.reject(new Error(message.error.message));
-      else handlers.resolve(message.result || {});
-      return;
-    }
-    if (message.method === "Runtime.exceptionThrown") {
-      runtimeErrors.push(message.params.exceptionDetails.text + ": " +
-        (message.params.exceptionDetails.exception?.description || ""));
-    }
-    if (message.method === "Runtime.consoleAPICalled" && message.params.type === "error") {
-      runtimeErrors.push(message.params.args.map((arg) => arg.value || arg.description || "").join(" "));
-    }
-    if (message.method === "Log.entryAdded" && message.params.entry.level === "error") {
-      runtimeErrors.push(message.params.entry.text);
-    }
-  });
-
-  await rpc("Runtime.enable");
-  await rpc("Page.enable");
-  await rpc("Log.enable");
-  await rpc("Emulation.setDeviceMetricsOverride", {
-    width: 1440,
-    height: 1100,
-    deviceScaleFactor: 1,
-    mobile: false
-  });
-
-  for (let attempt = 0; attempt < 80; attempt += 1) {
-    if (await evaluate("document.readyState === 'complete' && !!document.querySelector('.vital-rates')")) break;
-    await sleep(100);
-  }
-
+await runInBrowser(async (runtimeErrors) => {
   const initial = await evaluate(`(() => ({
     year: Viz.state.get().year,
-    pyramidBars: document.querySelectorAll('#chart-pyramid .py-bar').length,
     heatCells: document.querySelectorAll('#chart-pyramid .py-cell').length,
     ageBands: document.querySelectorAll('#chart-pyramid .py-hit-band').length,
     countryLines: document.querySelectorAll('#chart-compare .compare-series-item').length,
@@ -244,9 +100,8 @@ async function main() {
     china2022: (() => { const r = Viz.data.rates('CHN'); const i = r.yearsRates.indexOf(2022); return [r.birth[i], r.death[i], r.natural[i]]; })()
   }))()`);
   assert.equal(initial.year, 2023);
-  assert.equal(initial.pyramidBars, 42);
-  assert.equal(initial.heatCells, 21 * 101);
-  assert.equal(initial.ageBands, 3);
+  assert.equal(initial.heatCells, 21 * 91);
+  assert.equal(initial.ageBands, 0);
   assert.equal(initial.countryLines, 5);
   assert.equal(initial.rateTicks, 91);
   assert.equal(initial.wheelControl, true);
@@ -276,9 +131,12 @@ async function main() {
         parseFloat(getComputedStyle(toolbar).paddingRight)) < 1,
       agingStat: !!toolbar.querySelector('.aging-stat, #old-share'),
       oldControls: document.querySelectorAll('.dashboard .control-deck').length,
+      settingsMin: document.querySelector('#year-settings input[name=year]').min,
+      ageMin: document.querySelector('#year-range').min,
+      heatYears: Array.from(document.querySelectorAll('.py-heat-axis text'), tick => Number(tick.textContent)),
+      ringStartLabel: document.querySelector('.vital-tick').textContent,
       settingsMax: document.querySelector('#year-settings input[name=year]').max,
-      ageMax: document.querySelector('#year-range').max,
-      ageEndLabel: document.querySelector('.py-heat-axis text:last-child').textContent
+      ageMax: document.querySelector('#year-range').max
     };
   })()`), {
     title: "中国人口老龄化可视分析系统",
@@ -288,19 +146,23 @@ async function main() {
     settingsAtRight: true,
     agingStat: false,
     oldControls: 0,
+    settingsMin: "1960",
+    ageMin: "1960",
+    heatYears: [1960, 1970, 1980, 1990, 2000, 2010, 2020, 2030, 2040, 2050],
+    ringStartLabel: "1960",
     settingsMax: "2050",
-    ageMax: "2050",
-    ageEndLabel: "2050"
+    ageMax: "2050"
   });
   pass("黑色顶栏省去年龄占比读数，设置位于最右端");
 
   assert.equal(await evaluate("document.querySelectorAll('.hero, .kpi-section, footer').length"), 0);
   assert.doesNotMatch(await evaluate("document.querySelector('#chart-pyramid svg').textContent"), /中国\s*·\s*2023 年/);
   assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('#chart-pyramid .py-column-label'), label => label.textContent)"),
-    ["男", "万人", "女", "年龄", "各年龄组占全国人口比例"]);
+    ["年龄", "各年龄组占全国人口比例"]);
   assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.visual-grid .chart-title'), title => title.textContent)"),
     ["中国人口生命周期演化", "五国人口结构演化轨迹"]);
-  pass("首页仅保留两张复合图");
+  assert.equal(await evaluate("document.querySelectorAll('.py-bar, .py-bars, .py-contours, .py-axes, .country-summary, .country-band').length"), 0);
+  pass("首页移除人口金字塔与五国色带，保留热力图、年轮与五国轨迹");
 
   assert.equal(await evaluate(`(() => {
     const white = 'rgb(255, 255, 255)';
@@ -319,7 +181,6 @@ async function main() {
   pass("浅灰蓝背景上的两张白色面板有直角边框和编号标题");
 
   assert.deepEqual(await evaluate(`(() => {
-    const rows = [...document.querySelectorAll('.country-summary button')].map(el => el.children.length);
     const trajectories = [...document.querySelectorAll('.compare-series-item')].every(group => {
       const history = group.querySelector('.country-history-line');
       const projection = group.querySelector('.country-projection-line');
@@ -328,7 +189,7 @@ async function main() {
     });
     const gaps = [...document.querySelectorAll('.ring-gap')];
     return {
-      rows, trajectories,
+      trajectories,
       guides: document.querySelectorAll('.adult-isoline, .equal-share').length,
       signs: new Set(gaps.map(path => path.getAttribute('fill'))).size,
       spans: gaps.every(path => path.getTotalLength() > 0 && path.__data__.rows.every(row =>
@@ -336,37 +197,32 @@ async function main() {
       summary: !!document.querySelector('.chart-summary')
     };
   })()`), {
-    rows: [3, 3, 3, 3, 3], trajectories: true, guides: 4,
+    trajectories: true, guides: 4,
     signs: 2, spans: true, summary: false
   });
   assert.doesNotMatch(await evaluate("document.querySelector('.visual-grid').textContent"),
-    /点击年龄组或年轮|点击国家进行对比|1950–2023 估算|2024–2050 预测|15–64 岁占比由左下至右上|世界银行|顺时针读年份|起预测|首次超/);
+    /点击年龄组或年轮|点击国家进行对比|1960–2023 估算|2024–2050 预测|15–64 岁占比由左下至右上|世界银行|顺时针读年份|起预测|首次超/);
   assert.doesNotMatch(await evaluate("document.querySelector('.vital-svg').textContent"), /自然增加|自然减少|预测/);
-  assert.doesNotMatch(await evaluate("document.querySelector('.country-summary').textContent"), /年 · (估算|预测)/);
   pass("布局精简后，轨迹衔接和年轮增减色带继续正常绘制");
 
-  for (const year of [1950, 2050, 2023]) {
+  for (const year of [1960, 2050, 2023]) {
     await evaluate(`Viz.state.emit('year', ${year})`);
     await frames();
     const correct = await evaluate(`(() => {
       const year = Viz.state.get().year;
-      const countries = [...document.querySelectorAll('.country-summary button')];
-      return countries.length === 5 && countries.every(button => {
-          const data = Viz.data.ageStructure(button.dataset.country);
-          const index = data.years.indexOf(year);
-          const counts = [data.age0to14[index], data.age15to64[index], data.age65plus[index]];
-          const total = counts.reduce((a,b) => a+b, 0);
-          const band = button.querySelector('.country-band');
-          const parts = [...band.children];
-          const width = band.getBoundingClientRect().width;
-          return width > 0 && parts.length === 3 && parts.every((part,i) =>
-            Math.abs(part.getBoundingClientRect().width - width * counts[i] / total) < .1) &&
-            button.querySelector('.old-fraction').textContent === (counts[2] * 100 / total).toFixed(1) + '%';
-        });
+      const points = [...document.querySelectorAll('.country-point')];
+      return points.length === 5 && points.every(point => {
+        const data = Viz.data.ageStructure(point.dataset.country);
+        const index = data.years.indexOf(year);
+        const counts = [data.age0to14[index], data.age15to64[index], data.age65plus[index]];
+        const total = counts.reduce((a, b) => a + b, 0);
+        const label = point.getAttribute('aria-label');
+        return counts.every(n => label.includes((100 * n / total).toFixed(2) + '%'));
+      });
     })()`);
-    assert.ok(correct, year + ' 年的五国色带应与各年龄段人数一致');
+    assert.ok(correct, year + ' 年的五国轨迹点应与各年龄段人数一致');
   }
-  pass("五国年龄结构色带与老年占比随年份更新");
+  pass("五国轨迹点的三组年龄占比随年份更新");
 
   await evaluate(`(() => {
     const hit = document.querySelector('.py-heat-hit');
@@ -376,7 +232,7 @@ async function main() {
   await frames();
   assert.deepEqual(await evaluate(`[Viz.state.get().year, document.querySelector('#year-range').value,
     document.querySelector('#control-year').textContent, document.querySelector('#year-range').getAttribute('aria-valuetext')]`),
-    [2000, "2000", "2000", "2000 年，历史估算"]);
+    [2005, "2005", "2005", "2005 年，历史估算"]);
   await evaluate(`(() => {
     const range = document.querySelector('#year-range');
     range.value = 2023;
@@ -386,16 +242,20 @@ async function main() {
   assert.equal(await evaluate("Viz.state.get().year"), 2023);
   pass("热力图与顶部年份滑块联动");
 
-  await evaluate("document.querySelector('.country-summary [data-country=USA] .country-band').click()");
+  await evaluate(`(() => {
+    const point = document.querySelector('.country-point[data-country=USA]');
+    point.focus();
+    point.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+  })()`);
   await frames();
-  assert.equal(await evaluate("document.querySelector('.country-summary [aria-pressed=true]').dataset.country"), "USA");
   assert.deepEqual(await evaluate(`[Viz.state.get().compareCountry, document.querySelectorAll('.py-cell').length,
-    document.querySelectorAll('.py-compare-line').length, document.querySelector('#clear-comparison').hidden]`),
-    ["USA", 21 * 101, 2, false]);
-  await evaluate("document.querySelector('#clear-comparison').click()");
+    document.querySelector('.country-point[aria-pressed=true]').dataset.country,
+    document.querySelectorAll('.vital-series').length, document.querySelector('#clear-comparison').hidden]`),
+    ["USA", 21 * 91, "USA", 2, false]);
+  await evaluate("document.querySelector('#clear-comparison').click(); document.activeElement.blur()");
   await frames();
-  assert.equal(await evaluate("document.querySelectorAll('.py-compare-line').length"), 0);
-  pass("点击国家按钮叠加两国人口占比轮廓，保留热力图");
+  assert.equal(await evaluate("document.querySelectorAll('.vital-series').length"), 1);
+  pass("键盘选择轨迹点后显示双年轮，保留热力图，取消后恢复");
 
   assert.equal(await evaluate("document.querySelectorAll('.panel-note, .compare-legend, .metric-switch, .population-toggle, .trend-annotations').length"), 0);
   assert.match(await evaluate("document.querySelector('#chart-compare .axis-label').textContent"), /65 岁及以上占比/);
@@ -424,12 +284,25 @@ async function main() {
     };
   })()`), {ordered: true, dates: true, linked: true, lines: 4, center: ["2023","−1.48‰"]});
   pass("91 个年轮刻度顺时针排列，圆心显示年度增长率，2025 年起为虚线预测");
-  await evaluate("Viz.state.emit('year', 1959)");
+  await evaluate(`(() => {
+    const area = document.querySelector('.py-heat-hit');
+    const first = document.querySelector('.py-cell').getBoundingClientRect();
+    area.dispatchEvent(new MouseEvent('click', {
+      clientX: first.left + first.width / 2, clientY: first.top + first.height / 2
+    }));
+  })()`);
   await frames();
-  assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.vital-number'), el => el.textContent)"), ["—", "—", "—"]);
+  assert.deepEqual(await evaluate(`[
+    Viz.state.get().year, document.querySelector('#year-range').value,
+    document.querySelector('.py-cell').__data__.year, document.querySelector('.ring-date').textContent,
+    [...document.querySelectorAll('.compare-series-item')].map(item => item.__data__.rows[0].year)
+  ]`), [1960, "1960", 1960, "1960", [1960, 1960, 1960, 1960, 1960]]);
+  if (process.env.VIZ_SCREENSHOT_DIR) await screenshot("start-1960.png");
+  await evaluate("Viz.state.emit('year', 1959)");
+  assert.equal(await evaluate("Viz.state.get().year"), 1960);
   await evaluate("Viz.state.emit('year', 2023)");
   await frames();
-  pass("1950–1959 年缺失的出生和死亡数据未当作零值");
+  pass("点击热力图首列选中 1960 年，年轮、五国轨迹和年份控件同步");
 
   await sleep(200);
   await screenshot("smoke-desktop.png");
@@ -450,29 +323,6 @@ async function main() {
   assert.equal(await evaluate(trackingMarks), 0);
   pass("点击年轮或年轮标注只切换年份，热力图无世代轨迹");
 
-  await evaluate("Viz.state.emit('year', 1977)");
-  await frames();
-  assert.deepEqual(await evaluate(`(() => {
-    const tooltip = document.querySelector('#chart-pyramid .chart-tooltip');
-    return [...document.querySelectorAll('.py-hit-band')].map(band => {
-      band.dispatchEvent(new PointerEvent('pointerenter'));
-      const content = [...tooltip.querySelectorAll('strong, .tip-key, .tip-value')].map(el => el.textContent);
-      band.dispatchEvent(new FocusEvent('blur'));
-      return content;
-    });
-  })()`), [
-    ["1977 年 · 0–14 岁", "中国占比", "39.8%"],
-    ["1977 年 · 15–64 岁", "中国占比", "56.1%"],
-    ["1977 年 · 65 岁及以上", "中国占比", "4.1%"]
-  ]);
-  await evaluate(`(() => {
-    const band = document.querySelector('.py-hit-band');
-    band.dispatchEvent(new MouseEvent('click'));
-    band.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
-  })()`);
-  assert.equal(await evaluate("Viz.state.get().year"), 1977);
-  pass("金字塔分段悬停时只显示所在大年龄段占比，点击和回车不会开始追踪");
-
   await evaluate(`(() => {
     const area = document.querySelector('.py-heat-hit');
     const box = area.getBoundingClientRect();
@@ -483,19 +333,19 @@ async function main() {
     const tooltip = document.querySelector('#chart-pyramid .chart-tooltip');
     return [tooltip.hidden, tooltip.querySelector('strong').textContent,
       [...tooltip.querySelectorAll('.tip-key')].map(el => el.textContent)];
-  })()`), [false, "2000 年 · 50–54 岁", ["中国人口", "全国占比"]]);
+  })()`), [false, "2005 年 · 50–54 岁", ["中国人口", "全国占比"]]);
   await evaluate(`(() => {
     const area = document.querySelector('.py-heat-hit');
     const box = area.getBoundingClientRect();
     area.dispatchEvent(new MouseEvent('click', { clientX: box.left + box.width / 2, clientY: box.top + box.height / 2 }));
   })()`);
   await frames();
-  assert.equal(await evaluate("Viz.state.get().year"), 2000);
+  assert.equal(await evaluate("Viz.state.get().year"), 2005);
   pass("热力图提示显示对应的小年龄组，点击只切换年份");
 
   await clickCountry("JPN");
   assert.equal(await evaluate("Viz.state.get().compareCountry"), "JPN");
-  assert.equal(await evaluate("document.querySelector('.py-compare-line').dataset.country"), "JPN");
+  assert.equal(await evaluate("document.querySelector('.country-point[aria-pressed=true]').dataset.country"), "JPN");
   assert.equal(await evaluate("document.querySelectorAll('.vital-year').length"), 182);
   if (process.env.VIZ_SCREENSHOT_DIR) await screenshot("compare-desktop.png");
   await clickCountry("KOR");
@@ -506,7 +356,7 @@ async function main() {
   await frames();
   await clickCountry("JPN");
   assert.equal(await evaluate("Viz.state.get().year"), 1980);
-  pass("点击轨迹圆点选国、换国、取消，金字塔与年轮同步响应");
+  pass("点击轨迹圆点选国、换国、取消，年轮同步响应");
 
   await clickRate("JPN", 2022);
   assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.vital-number'), el=>el.textContent)"),
@@ -518,7 +368,7 @@ async function main() {
 
   const tipStyles = [];
   for (const [chart, selector, event, leaveTarget = selector] of [
-    ["pyramid", ".py-hit-band", "pointerenter", ".py-hit"],
+    ["pyramid", ".py-heat-hit", "pointermove"],
     ["compare", ".country-point", "pointermove"],
     ["pyramid", ".vital-year-control .overlay", "pointermove", ".vital-year-control"]
   ]) {
@@ -555,25 +405,22 @@ async function main() {
   await evaluate(`(() => {
     const area = document.querySelector('.py-heat-hit');
     const box = area.getBoundingClientRect();
-    area.dispatchEvent(new MouseEvent('click', { clientX: box.left + box.width * 0.75, clientY: box.top + box.height / 2 }));
+    const { min, max } = Viz.state.yearRange;
+    const fraction = (2025 - min + .5) / (max - min + 1);
+    area.dispatchEvent(new MouseEvent('click', { clientX: box.left + box.width * fraction, clientY: box.top + box.height / 2 }));
   })()`);
   await frames();
   assert.equal(await evaluate("Viz.state.get().year"), 2025);
-  assert.equal(await evaluate(`(() => {
-    const bars = document.querySelectorAll('#chart-pyramid .py-bar-male');
-    const { male } = Viz.data.pyramid(2025, 'CHN');
-    return bars.length === male.length &&
-      Array.from(bars).every((bar, index) => Number(bar.dataset.value) === male[index]);
-  })()`), true);
+  assert.equal(await evaluate("document.querySelector('.ring-date').textContent"), "2025");
   assert.equal(await evaluate("document.querySelector('#year-range').getAttribute('aria-valuetext')"), "2025 年，预测");
-  pass("点击热力图同步年份、预测标识与金字塔");
+  pass("点击热力图同步年份、预测标识与年轮");
 
   assert.deepEqual(await evaluate(`(() => {
     document.querySelector('#settings-button').click();
     const dialog = document.querySelector('#year-settings');
     const { year, start, end } = dialog.querySelector('form').elements;
     return [dialog.matches(':popover-open'), year.value, start.value, end.value];
-  })()`), [true, "2025", "1950", "2050"]);
+  })()`), [true, "2025", "1960", "2050"]);
 
   await sleep(180);
   assert.equal(await evaluate(`(() => {
@@ -586,12 +433,12 @@ async function main() {
       getComputedStyle(popup, '::backdrop').backgroundColor === 'rgba(0, 0, 0, 0)';
   })()`), true);
   if (process.env.VIZ_SCREENSHOT_DIR) await screenshot("settings-popover-desktop.png");
-  await dragYearHandle(1950, 1980);
+  await dragYearHandle(1960, 1980);
   await dragYearHandle(2050, 2035);
   assert.equal(await evaluate(`(() => {
     const black = 'rgb(0, 0, 0)';
     const style = selector => getComputedStyle(document.querySelector(selector));
-    const corners = document.querySelectorAll('.settings-trigger, .country-band, .country-summary button, ' +
+    const corners = document.querySelectorAll('.settings-trigger, ' +
       '#year-settings, #year-settings button, .year-stepper, .settings-year-range label, .speed-options, .speed-options span');
     return style('#play-button').borderRadius === '50%' &&
       [...corners].every(el => getComputedStyle(el).borderRadius === '0px') &&
@@ -619,7 +466,7 @@ async function main() {
   assert.deepEqual(await evaluate(`(() => {
     const { start, end, speed } = document.querySelector('#year-settings-form').elements;
     return [start.value, end.value, speed.value];
-  })()`), ["1950", "2050", "1"]);
+  })()`), ["1960", "2050", "1"]);
   pass("双滑块同步起止年份，点外部放弃尚未应用的区间和倍速");
   await rpc("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
   await rpc("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
@@ -633,7 +480,7 @@ async function main() {
     const slider = document.querySelector('#settings-slider');
     const prev = document.querySelector('#settings-prev');
     const next = document.querySelector('#settings-next');
-    slider.value = 1950;
+    slider.value = 1960;
     slider.dispatchEvent(new Event('input'));
     const atStart = prev.disabled;
     year.value = 2050;
@@ -648,7 +495,7 @@ async function main() {
     start.dispatchEvent(new Event('input'));
     document.querySelector('#settings-full').click();
     return [atStart, atEnd, stepped, year.value, slider.value, start.value, end.value, Viz.state.get().year];
-  })()`), [true, true, "1967", "1966", "1966", "1950", "2050", 2025]);
+  })()`), [true, true, "1967", "1966", "1966", "1960", "2050", 2025]);
   await captureSettings("year-settings.png");
   await evaluate("document.querySelector('#settings-close').click()");
   assert.equal(await evaluate("Viz.state.get().year"), 2025);
@@ -657,11 +504,13 @@ async function main() {
     const form = document.querySelector('#year-settings-form');
     const year = form.elements.year;
     const restored = year.value;
-    year.value = 2051;
-    form.requestSubmit();
-    return [restored, year.getAttribute('aria-invalid'), document.querySelector('#year-error').hidden,
-      Viz.state.get().year];
-  })()`), ["2025", "true", false, 2025]);
+    const rejected = [1959, 2051].map(value => {
+      year.value = value;
+      form.requestSubmit();
+      return year.getAttribute('aria-invalid') === 'true' && !document.querySelector('#year-error').hidden;
+    });
+    return [restored, rejected, Viz.state.get().year];
+  })()`), ["2025", [true, true], 2025]);
   await evaluate("document.querySelector('#settings-cancel').click()");
   await evaluate("document.querySelector('#settings-button').click()");
   pass("年份滑块、逐年调整、恢复全时段与取消操作保持同步");
@@ -714,7 +563,7 @@ async function main() {
   assert.equal(await evaluate("Viz.state.get().compareCountry"), null);
   assert.equal(await evaluate("document.querySelectorAll('#chart-pyramid .py-compare-line').length"), 0);
   assert.equal(await evaluate("document.querySelectorAll('.vital-year').length"), 91);
-  assert.equal(await evaluate("document.querySelectorAll('.py-cell').length"), 21 * 101);
+  assert.equal(await evaluate("document.querySelectorAll('.py-cell').length"), 21 * 91);
   assert.equal(await evaluate("document.querySelector('.vital-series').dataset.country"), "CHN");
   pass("取消对比后恢复中国年轮");
 
@@ -763,8 +612,9 @@ async function main() {
 
   await evaluate("Viz.state.emit('year', 2050)");
   await frames();
-  for (const [width, height] of [[1920, 1080], [1440, 900], [1366, 768], [1280, 720], [1024, 640]]) {
-    await rpc("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+  for (const [width, height] of [[1920, 1080], [1707, 1067], [1440, 900], [1366, 768], [1280, 720], [1024, 640]]) {
+    const deviceScaleFactor = width === 1707 ? 1.5 : 1;
+    await rpc("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor, mobile: false });
     await frames();
     if (process.env.VIZ_SCREENSHOT_DIR && width === 1366) await screenshot("forecast-desktop.png");
     const desktop = await evaluate(`(() => {
@@ -773,7 +623,7 @@ async function main() {
       const pyramid = document.querySelector('#chart-pyramid');
       const compare = document.querySelector('#chart-compare');
       const box = selector => document.querySelector(selector).getBoundingClientRect();
-      const wheel = box('.vital-svg'), bands = box('.country-summary');
+      const wheel = box('.vital-svg'), heat = box('.py-heat-hit'), plot = box('.compare-svg');
       const labels = Array.from(compare.querySelectorAll('.country-end-label'), label => label.getBoundingClientRect());
       return {
         fits: page.scrollHeight <= page.clientHeight + 1 && page.scrollWidth <= page.clientWidth + 1,
@@ -782,9 +632,9 @@ async function main() {
         aligned: pyramid.clientHeight === compare.clientHeight && pyramid.clientHeight > 250,
         labelsSpaced: labels.length === 5 && labels.every((a, i) => labels.slice(i + 1).every(b =>
           a.left >= b.right || b.left >= a.right || a.top >= b.bottom || b.top >= a.bottom)),
-        rendered: Math.abs(wheel.top - bands.top) < 1 && Math.abs(wheel.height / pyramid.clientHeight - .38) < .002 &&
+        rendered: heat.width > pyramid.clientWidth * .8 && Math.abs(wheel.height / pyramid.clientHeight - .38) < .002 &&
           Math.abs(box('.py-svg').bottom - wheel.top) < 1 &&
-          Math.abs(box('.compare-svg').bottom - bands.top) < 1 &&
+          Math.abs(plot.top - box('.py-svg').top) < 1 && Math.abs(plot.bottom - wheel.bottom) < 1 &&
           [...document.querySelectorAll('.evolution-chart svg')].every(svg =>
             Math.abs(svg.viewBox.baseVal.height - svg.getBoundingClientRect().height) <= 1)
       };
@@ -798,136 +648,27 @@ async function main() {
   await rpc("Emulation.setDeviceMetricsOverride", { width: 768, height: 640, deviceScaleFactor: 1, mobile: false });
   await frames();
   assert.equal(await evaluate(`(() => {
-    const top = selector => document.querySelector(selector).getBoundingClientRect().top;
-    return Math.abs(top('.vital-svg') - top('.country-summary')) < 1 &&
+    const box = selector => document.querySelector(selector).getBoundingClientRect();
+    return Math.abs(box('.vital-svg').bottom - box('.compare-svg').bottom) < 1 &&
+      box('.py-heat-hit').width > box('.py-svg').width * .8 &&
       [...document.querySelectorAll('.chart-heading')].every(el => el.scrollWidth <= el.clientWidth + 1);
   })()`), true);
-  pass("平板窄屏时两栏分区仍对齐");
-
-  if (!process.argv.includes("--desktop")) await checkMobile();
-
-  const taskAUrl = pathToFileURL(path.join(rootDir, "dev", "dev-a.html")).href;
-  for (const dataMode of ["", "?data=mock"]) {
-    const url = taskAUrl + dataMode;
-    await rpc("Page.navigate", { url });
-    let ready = false;
-    for (let attempt = 0; attempt < 80; attempt += 1) {
-      ready = await evaluate(`location.href === ${JSON.stringify(url)} &&
-        document.querySelectorAll('.py-bar').length === 42 && document.querySelectorAll('.age-layer').length === 3`);
-      if (ready) break;
-      await sleep(100);
-    }
-    assert.ok(ready, `A 自测页未显示两张图：${url}`);
-    assert.deepEqual(await evaluate(`(() => {
-      const toggle = document.querySelector('#toggle-growth');
-      const ages = document.querySelector('#chart-age-structure');
-      const growth = document.querySelector('#chart-growth');
-      toggle.click();
-      const expanded = ages.hidden && !growth.hidden && toggle.getAttribute('aria-pressed') === 'true';
-      const bars = growth.querySelectorAll('.growth-bar').length;
-      toggle.click();
-      return [expanded, bars, !ages.hidden && growth.hidden];
-    })()`), [true, 6, true]);
-  }
-  pass("A 自测页可在真实和模拟数据模式下切换至老年人口增量分解");
+  pass("较窄的桌面窗口下两栏分区仍对齐");
+  assert.ok(await evaluate(`(() => {
+    const ticks = [...document.querySelectorAll('.py-heat-axis text')];
+    const boxes = ticks.map(tick => tick.getBoundingClientRect());
+    const center = box => box.left + box.width / 2;
+    const gap = center(boxes[1]) - center(boxes[0]);
+    return ticks.length === 10 && ticks.every((tick, i) =>
+      Number(tick.textContent) === 1960 + 10 * i &&
+      Math.abs(center(boxes[i]) - center(boxes[0]) - gap * i) < 1 &&
+      (!i || boxes[i - 1].right < boxes[i].left));
+  })()`));
+  pass("热力图横轴每十年等距标注，窄窗口下年份不重叠");
 
   assert.deepEqual(runtimeErrors, [], "页面存在运行时错误：" + runtimeErrors.join("\n | "));
   pass("控制台无运行时错误");
 
   console.log(`[ok] ${passes.length} 组浏览器交互检查通过`);
   passes.forEach((name) => console.log("[ok] " + name));
-}
-
-async function checkMobile() {
-  await rpc("Emulation.setDeviceMetricsOverride", {
-    width: 390,
-    height: 844,
-    deviceScaleFactor: 1,
-    mobile: true
-  });
-  await frames();
-  const mobile = await evaluate(`({
-    scrollWidth: document.documentElement.scrollWidth,
-    clientWidth: document.documentElement.clientWidth,
-    lifecycleHeight: document.querySelector('#chart-pyramid').getBoundingClientRect().height,
-    compareHeight: document.querySelector('#chart-compare').getBoundingClientRect().height,
-    lifecycleAboveCompare: document.querySelector('.panel-pyramid').getBoundingClientRect().bottom <=
-      document.querySelector('.panel-compare').getBoundingClientRect().top
-  })`);
-  assert.ok(mobile.scrollWidth <= mobile.clientWidth + 1, "移动端出现横向溢出");
-  assert.equal(Math.round(mobile.lifecycleHeight), 680);
-  assert.equal(Math.round(mobile.compareHeight), 620);
-  assert.equal(mobile.lifecycleAboveCompare, true);
-  await screenshot("smoke-mobile.png");
-  pass("390px 移动端无横向溢出");
-
-  await rpc("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
-  const settingsPoint = await evaluate(`(() => {
-    const box = document.querySelector('#settings-button').getBoundingClientRect();
-    return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
-  })()`);
-  await rpc("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [settingsPoint] });
-  await rpc("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-  await frames();
-  assert.equal(await evaluate("document.querySelector('#year-settings').matches(':popover-open')"), true);
-  assert.deepEqual(await evaluate(`(() => {
-    const form = document.querySelector('#year-settings-form');
-    const { year, start, end } = form.elements;
-    const before = [year.valueAsNumber === Viz.state.get().year, start.valueAsNumber, end.valueAsNumber];
-    year.value = '1950';
-    document.querySelector('#settings-cancel').click();
-    return [...before, document.querySelector('#year-settings').matches(':popover-open'), Viz.state.get().year !== 1950];
-  })()`), [true, 2048, 2050, false, true]);
-  pass("移动端可点按设置键打开浮层，取消时保留已应用的年份");
-
-  await evaluate("Viz.state.emit('country', 'JPN')");
-  await frames();
-  await clickRate("CHN", 1963, true);
-  assert.equal(await evaluate("Viz.state.get().year"), 1963);
-  assert.equal(await evaluate("document.querySelectorAll('.py-cohort, .vital-cohort').length"), 0);
-  assert.equal(await evaluate("document.querySelectorAll('.vital-year').length"), 182);
-  pass("触屏点按年轮只切换年份");
-
-  await rpc("Emulation.setDeviceMetricsOverride", { width: 320, height: 720, deviceScaleFactor: 1, mobile: true });
-  await frames();
-  assert.equal(await evaluate(`(() => {
-    const box = selector => document.querySelector(selector).getBoundingClientRect();
-    const axis = box('.compare-svg .chart-axis .axis-label:last-child');
-    return axis.right <= 320 && document.documentElement.scrollWidth <= 320 &&
-      [...document.querySelectorAll('.country-summary button, .country-columns, .chart-heading')].every(el =>
-        el.scrollWidth <= el.clientWidth + 1);
-  })()`), true);
-  pass("320px 手机双国对比时，横轴文字、标题和五国色带不溢出");
-
-  await evaluate("window.scrollTo({top:0,behavior:'instant'}); document.querySelector('#settings-button').click()");
-  await sleep(180);
-  assert.equal(await evaluate(`(() => {
-    const popup = document.querySelector('#year-settings');
-    const trigger = document.querySelector('#settings-button').getBoundingClientRect();
-    const box = popup.getBoundingClientRect();
-    return popup.matches(':popover-open') && box.top > trigger.bottom && box.left >= 0 &&
-      Math.abs(box.right - trigger.right) < 1 && popup.scrollWidth <= popup.clientWidth;
-  })()`), true);
-  pass("320px 手机上的设置浮层贴右展开且内容没有横向溢出");
-  await dragYearHandle(2048, 1980, true);
-  await dragYearHandle(2050, 2035, true);
-  assert.deepEqual(await evaluate(`(() => {
-    const { start, end } = document.querySelector('#year-settings-form').elements;
-    return [start.value, end.value];
-  })()`), ["1980", "2035"]);
-  pass("手机上可用触屏分别拖动相邻的播放区间滑块");
-  if (process.env.VIZ_SCREENSHOT_DIR) await screenshot("settings-popover-mobile.png");
-}
-
-main()
-  .catch((error) => {
-    console.error(error.stack || error.message);
-    if (runtimeErrors.length) console.error("Runtime errors:\n" + runtimeErrors.join("\n"));
-    process.exitCode = 1;
-  })
-  .finally(async () => {
-    try { socket?.close(); } catch {}
-    try { chrome.kill(); } catch {}
-    await sleep(200);
-    try { rmSync(tempDir, { recursive: true, force: true }); } catch {}
-  });
+});

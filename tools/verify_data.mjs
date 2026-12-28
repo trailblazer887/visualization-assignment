@@ -78,16 +78,18 @@ check("五国年份连续且每年都有 21 个年龄组", function () {
   }
 });
 
-check("WPP 年龄结构内部加总一致", function () {
-  for (let year = 1950; year <= 2100; year += 1) {
-    const pyramid = data.pyramid(year, "CHN");
-    const age = data.ageStructure("CHN");
-    const index = age.years.indexOf(year);
-    const male = pyramid.male.reduce((sum, value) => sum + value, 0);
-    const female = pyramid.female.reduce((sum, value) => sum + value, 0);
-    const grouped = age.age0to14[index] + age.age15to64[index] + age.age65plus[index];
-    assert.equal(male + female, grouped, `${year} 年分组总人口不一致`);
-    assert.equal(male + female, data.total(year, "CHN"), `${year} 年金字塔与总人口不一致`);
+check("五国 WPP 年龄结构与分性别人口加总一致", function () {
+  for (const { code } of raw.meta.countries) {
+    const age = data.ageStructure(code);
+    for (const [i, year] of age.years.entries()) {
+      const { male, female } = data.pyramid(year, code);
+      const counts = male.map((value, index) => value + female[index]);
+      const sum = values => values.reduce((a, b) => a + b, 0);
+      assert.equal(age.age0to14[i], sum(counts.slice(0, 3)));
+      assert.equal(age.age15to64[i], sum(counts.slice(3, 13)));
+      assert.equal(age.age65plus[i], sum(counts.slice(13)));
+      assert.equal(data.total(year, code), sum(counts));
+    }
   }
 });
 
@@ -137,7 +139,7 @@ check("自然增长率逐年等于出生率减死亡率，缺测值保持 null",
   }
 });
 
-check("图 3 的 65+ 与 0–14 序列长度和范围正确", function () {
+check("五国 65+ 与 0–14 岁人口占比序列长度和范围正确", function () {
   for (const { code } of raw.meta.countries) {
     const old = data.compare(code, 65);
     const young = data.compare(code, 0, 14);
@@ -150,29 +152,28 @@ check("图 3 的 65+ 与 0–14 序列长度和范围正确", function () {
   }
 });
 
-check("出生群体仅在对齐的五岁年龄组上报告规模", function () {
-  const cohort = data.birthCohort(1963);
-  assert.equal(data.cohortAt(cohort, 1963), null);
-  assert.equal(data.cohortAt(cohort, 1965).count, null);
-  assert.equal(data.cohortAt(cohort, 1968).count, 133938139);
-  assert.equal(data.cohortAt(cohort, 2023).count, 114074120);
-  const between = data.cohortAt(cohort, 2024);
-  assert.deepEqual([between.first, between.last, between.count], [11, 12, null]);
-  assert.equal(data.cohortAt(cohort, 2033).count, data.ageingChange(2028).entrants);
-});
-
-check("每个五年区间的新进入人数和原有群体变动之和等于老年人口净变化", function () {
-  const ages = data.ageStructure();
-  for (let year = 1950; year <= 2045; year++) {
-    const change = data.ageingChange(year);
-    assert.equal(change.net, change.entrants + change.existingChange);
-    assert.equal(change.net, ages.age65plus[year + 5 - 1950] - ages.age65plus[year - 1950]);
+check("热力图中各五岁年龄组的人数与基准一致", function () {
+  for (const [year, index, expected] of [[1968, 0, 133938139], [2023, 11, 114074120]]) {
+    const { male, female } = data.pyramid(year);
+    assert.equal(male[index] + female[index], expected);
   }
-  assert.equal(data.ageingChange(2023).net, 28111075);
-  assert.equal(data.ageingChange(2028).net, 57133243);
 });
 
-check("最新值契约与 README 基准一致", function () {
+check("五年间老年人口的净变化与年龄组人数一致", function () {
+  const { years, age65plus } = data.ageStructure();
+  for (const [i, year] of years.entries()) {
+    if (year + 5 > years.at(-1)) break;
+    const { male, female } = data.pyramid(year + 5);
+    const entrants = male[13] + female[13];
+    const remaining = male.slice(14).reduce((sum, n, j) => sum + n + female[j + 14], 0);
+    const net = age65plus[i + 5] - age65plus[i];
+    assert.equal(net, entrants + remaining - age65plus[i]);
+    if (year === 2023) assert.equal(net, 28111075);
+    if (year === 2028) assert.equal(net, 57133243);
+  }
+});
+
+check("最新值与项目指南中的基准一致", function () {
   assert.deepEqual(JSON.parse(JSON.stringify(data.latest())), {
     popYear: 2025,
     pop: 1406585000,

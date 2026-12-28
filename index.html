@@ -2,7 +2,6 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
   <meta name="theme-color" content="#000000">
   <title>中国人口老龄化可视分析系统</title>
@@ -29,8 +28,8 @@
         </svg>
       </button>
       <div class="range-wrap">
-        <span>1950</span>
-        <input id="year-range" class="year-range" type="range" aria-label="选择年份" min="1950" max="2050" step="1" value="2023">
+        <span>1960</span>
+        <input id="year-range" class="year-range" type="range" aria-label="选择年份" min="1960" max="2050" step="1" value="2023">
         <span>2050</span>
       </div>
       <div class="current-year"><output id="control-year" for="year-range">2023</output>年</div>
@@ -46,11 +45,11 @@
   <div class="page-frame">
     <main class="dashboard" id="dashboard">
       <section class="visual-grid" aria-label="中国人口联动图表">
-        <article class="panel panel-pyramid" data-chart-panel="pyramid">
+        <article class="panel panel-pyramid">
           <div class="chart-heading">
             <h2 id="pyramid-heading" class="chart-title" data-index="01">中国人口生命周期演化</h2>
           </div>
-          <div id="chart-pyramid" class="chart-host chart-host-pyramid" role="region" aria-labelledby="pyramid-heading"></div>
+          <div id="chart-pyramid" class="chart-host" role="region" aria-labelledby="pyramid-heading"></div>
         </article>
 
         <article class="panel panel-compare">
@@ -58,9 +57,8 @@
             <h2 id="compare-heading" class="chart-title" data-index="02">五国人口结构演化轨迹</h2>
             <button type="button" id="clear-comparison" aria-label="取消国家对比" hidden></button>
           </div>
-          <div id="chart-compare" class="chart-host chart-host-compare" role="region" aria-labelledby="compare-heading"></div>
+          <div id="chart-compare" class="chart-host" role="region" aria-labelledby="compare-heading"></div>
         </article>
-
       </section>
     </main>
   </div>
@@ -88,7 +86,7 @@
             <button type="button" id="settings-prev" aria-label="上一年">
               <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M4 10h12"/></svg>
             </button>
-            <input id="settings-year" name="year" type="number" inputmode="numeric" required aria-describedby="year-error">
+            <input id="settings-year" name="year" type="number" required aria-describedby="year-error">
             <button type="button" id="settings-next" aria-label="下一年">
               <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M4 10h12M10 4v12"/></svg>
             </button>
@@ -115,9 +113,9 @@
           <input id="settings-end-slider" type="range" aria-label="播放终止年份">
         </div>
         <div class="settings-year-range">
-          <label>起始<input type="number" name="start" inputmode="numeric" required aria-describedby="range-error">年</label>
+          <label>起始<input type="number" name="start" required aria-describedby="range-error">年</label>
           <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M3 12h17m-6-6 6 6-6 6"/></svg>
-          <label>终止<input type="number" name="end" inputmode="numeric" required aria-describedby="range-error">年</label>
+          <label>终止<input type="number" name="end" required aria-describedby="range-error">年</label>
         </div>
         <p id="range-error" class="settings-error" role="alert" hidden></p>
       </fieldset>

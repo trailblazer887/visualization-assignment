@@ -18,20 +18,21 @@
   }
 
   // 三项均取自同一来源、同一年。人口结构和出生死亡率的预测起点不同。
-  function readSeries(data, country, lastYear) {
+  function readSeries(data, country, { min, max }) {
     const rates = data.rates(country.code);
     const rows = rates.yearsRates.map((year, i) => ({
       year, birth: rates.birth[i], death: rates.death[i], natural: rates.natural[i]
     }));
     for (const row of data.rateProjection(country.code)) {
-      if (row.year <= lastYear) rows.push({ ...row, projected: true });
+      rows.push({ ...row, projected: true });
     }
-    const valid = rows.filter(row => row.year <= lastYear && metrics.every(m => Number.isFinite(row[m.key])));
+    const valid = rows.filter(row => row.year >= min && row.year <= max &&
+      metrics.every(m => Number.isFinite(row[m.key])));
     return { ...country, rows: valid, byYear: new Map(valid.map(row => [row.year, row])) };
   }
 
   Viz.createVitalRates = function (ctx, svg, tooltip, onSelectYear) {
-    const series = ctx.data.meta().countries.map(country => readSeries(ctx.data, country, ctx.yearRange.max));
+    const series = ctx.data.meta().countries.map(country => readSeries(ctx.data, country, ctx.yearRange));
     const china = series.find(d => d.code === 'CHN');
     const first = china.rows[0].year, last = china.rows.at(-1).year;
     const forecast = china.rows.find(row => row.projected)?.year;
@@ -197,9 +198,7 @@
         press = { id: event.pointerId, x: event.clientX, y: event.clientY };
       }).on('pointermove', event => {
         if (press?.id === event.pointerId && moved(event)) press = null;
-        if (event.pointerType !== 'touch' && !event.buttons) {
-          showYear(yearAt(event), cx, cy - outer);
-        }
+        if (!event.buttons) showYear(yearAt(event), cx, cy - outer);
       }).on('pointerup', event => {
         if (press?.id !== event.pointerId) return;
         const tapped = !moved(event);
@@ -289,7 +288,7 @@
       const outer = Math.min((height - (compact ? 108 : 39)) / 2, slot / 2 - margin);
       root?.remove();
       root = svg.append('g').attr('class', 'vital-rates').attr('role', 'group')
-        .attr('aria-label', '出生与死亡年轮，顺时针为 1960 至 2050 年，离圆心越远表示千分率越高');
+        .attr('aria-label', '出生与死亡年轮，顺时针为 ' + first + ' 至 ' + last + ' 年，离圆心越远表示千分率越高');
       root.append('line').attr('x2', width).attr('y1', .5).attr('y2', .5).attr('stroke', '#d8e1e2');
       panels = visible.map((country, i) => drawRing(country, labelWidth + slot * (i + .5), cy, outer));
       const titleY = compact ? 15 : small ? 17 : Math.min(24, Math.max(17, height * .075));

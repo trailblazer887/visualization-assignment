@@ -3,25 +3,19 @@
 
   window.Viz = window.Viz || {};
 
-  const yearRange = Object.freeze({ min: 1950, max: 2050 });
+  const yearRange = Object.freeze({ min: 1960, max: 2050 });
   const subscribers = new Set();
-  let state = {
+  const state = {
     year: 2023,
     playing: false,
     playbackRange: null,
     playbackSpeed: 1,
-    brushRange: null,
-    compareCountry: null,
-    cohort: null,
-    showGrowth: false,
-    hoverAge: null
+    compareCountry: null
   };
 
   const EVENT_FIELD = {
     year: "year",
-    brush: "brushRange",
     country: "compareCountry",
-    hoverAge: "hoverAge",
     play: "playing"
   };
 
@@ -45,7 +39,6 @@
       return;
     }
 
-    if (type === "country" && nextValue) state.cohort = null;
     state[EVENT_FIELD[type]] = nextValue;
     const current = snapshot();
     subscribers.forEach(function (listener) {
@@ -75,11 +68,10 @@
   }
 
   window.Viz.state = {
-    yearRange: yearRange,
+    yearRange,
     get: snapshot,
-    emit: emit,
-    on: subscribe,
-    subscribe: subscribe,
-    update: update
+    emit,
+    subscribe,
+    update
   };
 })();

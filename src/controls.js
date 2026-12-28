@@ -4,9 +4,9 @@
   window.Viz = window.Viz || {};
   const { min: firstYear, max: lastYear } = window.Viz.state.yearRange;
   const millisecondsPerYear = 80;
+  const fraction = year => (year - firstYear) / (lastYear - firstYear);
 
   let timer = null;
-  let initialized = false;
 
   function pause() {
     if (timer !== null) {
@@ -19,7 +19,7 @@
   }
 
   function playbackRange(state) {
-    return state.brushRange ?? state.playbackRange ?? [firstYear, lastYear];
+    return state.playbackRange ?? [firstYear, lastYear];
   }
 
   function start() {
@@ -38,48 +38,8 @@
     }, millisecondsPerYear / current.playbackSpeed);
   }
 
-  function syncControls(state) {
-    const range = document.getElementById("year-range");
-    const controlYear = document.getElementById("control-year");
-    const controlEra = document.getElementById("control-era");
-    const clearComparison = document.getElementById("clear-comparison");
-    const playButton = document.getElementById("play-button");
-    const playLabel = document.getElementById("play-label");
-    const playGlyph = playButton ? playButton.querySelector(".play-glyph") : null;
-
-    if (range && Number(range.value) !== state.year) range.value = String(state.year);
-    const year = String(state.year);
-    if (controlYear && controlYear.textContent !== year) controlYear.textContent = year;
-    if (range) {
-      const forecast = window.Viz.data.isProjection(state.year);
-      range.setAttribute("aria-valuetext", year + (forecast ? " 年，预测" : " 年，历史估算"));
-    }
-    if (clearComparison) {
-      clearComparison.hidden = !state.compareCountry;
-      if (state.compareCountry) {
-        const country = window.Viz.data.meta().countries.find(item => item.code === state.compareCountry);
-        clearComparison.textContent = "中国  /  " + country.name + "  ×";
-      }
-    }
-    if (controlEra) {
-      const projection = window.Viz.data.isProjection(state.year);
-      controlEra.textContent = projection ? "WPP 预测" : "历史估算";
-      controlEra.classList.toggle("is-projection", projection);
-    }
-    if (playButton) {
-      playButton.setAttribute("aria-pressed", String(state.playing));
-      playButton.setAttribute("aria-label", state.playing ? "暂停人口年份动画" : "播放人口年份动画");
-    }
-    if (playLabel) playLabel.textContent = state.playing ? "暂停" : "播放";
-    if (playGlyph) playGlyph.textContent = state.playing ? "Ⅱ" : "▶";
-    document.querySelectorAll("[data-year]").forEach(function (button) {
-      button.classList.toggle("is-current", Number(button.getAttribute("data-year")) === state.year);
-    });
-  }
-
-  function initSettings() {
+  function initSettings(projectionFrom) {
     const settings = document.getElementById("year-settings");
-    if (!settings) return;
     const trigger = document.getElementById("settings-button");
     const form = document.getElementById("year-settings-form");
     const yearInput = form.elements.namedItem("year");
@@ -101,9 +61,6 @@
       input.min = String(firstYear);
       input.max = String(lastYear);
     }
-    const fraction = year => (year - firstYear) / (lastYear - firstYear);
-    const projectionFrom = window.Viz.data.meta().projectionFrom;
-    settings.style.setProperty("--projection-position", fraction(projectionFrom) * 100 + "%");
     const ticks = settings.querySelector(".settings-ticks");
     for (let i = 0; i <= 4; i++) {
       const tick = document.createElement("span");
@@ -218,7 +175,6 @@
       const patch = { year: yearInput.valueAsNumber, playbackSpeed: Number(speed.value) };
       if (newStart !== currentStart || newEnd !== currentEnd) {
         patch.playbackRange = [newStart, newEnd];
-        patch.brushRange = null;
       }
       window.Viz.state.update(patch, "settings");
       settings.hidePopover();
@@ -226,46 +182,41 @@
   }
 
   function init() {
-    if (initialized) return;
-    initialized = true;
-
     const range = document.getElementById("year-range");
+    const controlYear = document.getElementById("control-year");
     const playButton = document.getElementById("play-button");
-
-    if (range) {
-      range.min = String(firstYear);
-      range.max = String(lastYear);
-      const projectionFrom = window.Viz.data.meta().projectionFrom;
-      const projectionPosition = (projectionFrom - firstYear) / (lastYear - firstYear) * 100;
-      range.closest(".range-wrap")?.style.setProperty("--projection-position", projectionPosition + "%");
-      range.addEventListener("input", function () {
-        pause();
-        window.Viz.state.emit("year", Number(range.value));
-      });
-    }
-
-    if (playButton) {
-      playButton.addEventListener("click", function () {
-        if (window.Viz.state.get().playing) pause();
-        else start();
-      });
-    }
-
-    document.querySelectorAll("[data-year]").forEach(function (button) {
-      button.addEventListener("click", function () {
-        pause();
-        window.Viz.state.emit("year", Number(button.getAttribute("data-year")));
-      });
+    const clearComparison = document.getElementById("clear-comparison");
+    const { projectionFrom, countries } = window.Viz.data.meta();
+    range.min = firstYear;
+    range.max = lastYear;
+    document.documentElement.style.setProperty("--projection-position", fraction(projectionFrom) * 100 + "%");
+    range.addEventListener("input", () => {
+      pause();
+      window.Viz.state.emit("year", range.valueAsNumber);
     });
-
-    document.addEventListener("visibilitychange", function () {
+    playButton.addEventListener("click", () => {
+      if (window.Viz.state.get().playing) pause();
+      else start();
+    });
+    document.addEventListener("visibilitychange", () => {
       if (document.hidden) pause();
     });
+    clearComparison.addEventListener("click", () => window.Viz.state.emit("country", null));
+    initSettings(projectionFrom);
 
-    document.getElementById("clear-comparison")?.addEventListener("click", () => window.Viz.state.emit("country", null));
-    initSettings();
-    window.Viz.state.subscribe(syncControls);
+    window.Viz.state.subscribe(({ year, playing, compareCountry }) => {
+      if (range.valueAsNumber !== year) range.value = year;
+      if (controlYear.textContent !== String(year)) controlYear.textContent = year;
+      range.setAttribute("aria-valuetext", year + (year >= projectionFrom ? " 年，预测" : " 年，历史估算"));
+      playButton.setAttribute("aria-pressed", String(playing));
+      playButton.setAttribute("aria-label", playing ? "暂停人口年份动画" : "播放人口年份动画");
+      clearComparison.hidden = !compareCountry;
+      if (compareCountry) {
+        const country = countries.find(item => item.code === compareCountry);
+        clearComparison.textContent = "中国  /  " + country.name + "  ×";
+      }
+    });
   }
 
-  window.Viz.controls = { init: init, pause: pause };
+  window.Viz.controls = { init, pause };
 })();

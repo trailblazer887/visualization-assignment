@@ -8,7 +8,7 @@
 | `data/raw/wb_pop.json` | 世界银行 `SP.POP.TOTL` | 人 | 五国 1960–2025 |
 | `data/raw/wb_birth.json` | 世界银行 `SP.DYN.CBRT.IN` | 每千人 | 五国 1960–2024 |
 | `data/raw/wb_death.json` | 世界银行 `SP.DYN.CDRT.IN` | 每千人 | 五国 1960–2024 |
-| `data/raw/wpp2024_demographic_medium.csv.gz` | UN WPP 2024 中方案，`CBR`、`CDR` | 每千人 | 五国 2025–2100 年预测，趋势图展示至 2050 年 |
+| `data/raw/wpp2024_demographic_medium.csv.gz` | UN WPP 2024 中方案，`CBR`、`CDR` | 每千人 | 五国 2025–2100 年预测，年轮展示至 2050 年 |
 
 国家代码：`CHN`、`JPN`、`KOR`、`USA`、`IND`。
 
